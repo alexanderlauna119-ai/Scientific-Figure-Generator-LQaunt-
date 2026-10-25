@@ -20,6 +20,8 @@ from categorical_tests import CategoricalTestsWindow
 from power_analysis import PowerAnalysisWindow 
 from survival_tool import SurvivalAnalysisWindow  
 from chemical_calculator import launch_chemical_calculator
+from geogebra_extras import install as install_geogebra
+
 
 # Local import path insurance 
 import sys 
@@ -27,6 +29,499 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path: 
     sys.path.insert(0, _THIS_DIR) 
 from parametric_tests import ParametricTestsWindow # NEW 
+# ===== BEGIN inlined significance_selector.py =====
+import tkinter as tk
+from tkinter import ttk, messagebox
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import numpy as np
+from scipy import stats
+
+
+# ---------------------------------------------------------------------------
+# Token helpers
+# ---------------------------------------------------------------------------
+
+def _s(x) -> str:
+    """Coerce anything to a stable string label."""
+    return "" if x is None else str(x)
+
+
+def norm_token(a, b) -> str:
+    """Order-independent pair token. Always operates on string form."""
+    a, b = _s(a), _s(b)
+    return f"{a}\n{b}" if a <= b else f"{b}\n{a}"
+
+
+def build_pair_tokens(cats: Sequence) -> List[str]:
+    """All unordered category pairs as normalised tokens."""
+    labels = sorted({_s(c) for c in cats})
+    out = []
+    for i in range(len(labels)):
+        for j in range(i + 1, len(labels)):
+            out.append(norm_token(labels[i], labels[j]))
+    return out
+
+
+def token_to_display(tok: str) -> str:
+    if "\n" not in tok:
+        return tok
+    a, b = tok.split("\n", 1)
+    return f"{a} \u2194 {b}"
+
+
+def display_to_token(disp: str) -> str:
+    if " \u2194 " in disp:
+        a, b = disp.split(" \u2194 ", 1)
+        return norm_token(a, b)
+    return disp
+
+
+# ---------------------------------------------------------------------------
+# Marker formatting (kept local so the module is self-contained)
+# ---------------------------------------------------------------------------
+
+def format_sig_marker(p: Optional[float], mode: str = "stars") -> str:
+    if p is None or (isinstance(p, float) and np.isnan(p)):
+        return "n/a"
+    p = float(p)
+    m = (mode or "stars").lower()
+    if m == "pvalue":
+        if p < 1e-4:
+            return f"p = {p:.1e}"
+        return f"p = {p:.4f}"
+    if m == "ns_stars":
+        if p > 0.05: return "ns"
+    # default: stars
+    if p <= 1e-4: return "****"
+    if p <= 1e-3: return "***"
+    if p <= 1e-2: return "**"
+    if p <= 5e-2: return "*"
+    return "ns"
+
+
+# ---------------------------------------------------------------------------
+# Tiered bracket stacking (unchanged algorithm, no silent cap)
+# ---------------------------------------------------------------------------
+
+def _bracket_x_overlaps(b1, b2, eps=1e-9) -> bool:
+    return not (b1["x2"] < b2["x1"] - eps or b2["x2"] < b1["x1"] - eps)
+
+
+def _tiered_stack_brackets(comparisons: List[dict], stack_step: float,
+                           collision_k: float) -> List[dict]:
+    """Sort shortest -> longest, place each strictly above every already-placed
+    bracket whose x-range it overlaps. No brackets are dropped."""
+    comps = sorted(comparisons, key=lambda c: (c["x2"] - c["x1"], c["x1"]))
+    placed: List[dict] = []
+    for c in comps:
+        y = c["base_y"]
+        overlaps = [b["y"] for b in placed if _bracket_x_overlaps(c, b)]
+        if overlaps:
+            y = max(y, max(overlaps) + stack_step * max(1.0, collision_k))
+        placed.append({**c, "y": y})
+    return placed
+
+
+# ---------------------------------------------------------------------------
+# Bracket computation (fixed)
+# ---------------------------------------------------------------------------
+
+def _padj(res: dict) -> Optional[float]:
+    p = res.get("p_adj")
+    if p is None:
+        p = res.get("p_raw")
+    try:
+        p = float(p)
+        return p if np.isfinite(p) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _welch_pvalue(va, vb) -> Optional[float]:
+    try:
+        va = np.asarray(va, dtype=float); vb = np.asarray(vb, dtype=float)
+        va = va[~np.isnan(va)]; vb = vb[~np.isnan(vb)]
+        if len(va) < 2 or len(vb) < 2:
+            return None
+        return float(stats.ttest_ind(va, vb, equal_var=False).pvalue)
+    except Exception:
+        return None
+
+
+def compute_brackets_from_selection(
+    categories: Sequence,
+    pairwise_results: Sequence[dict],
+    alpha: float,
+    x: Sequence[float],
+    bar_tops: Sequence[float],
+    base_gap: float,
+    stack_step: float,
+    line_h: float,
+    selected_tokens: Iterable[str],
+    require_sig: bool = False,
+    sig_marker_mode: str = "stars",
+    collision_k: float = 1.0,
+    top_margin_factor: float = 0.05,
+    data_dict: Optional[Dict] = None,
+) -> Tuple[List[dict], float, List[dict]]:
+    """
+    Returns (bracket_layout, required_ymax, skipped_report).
+
+    `skipped_report` is a list of {token, reason} dicts so callers can tell
+    the user WHY a selected pair was not drawn.
+    """
+    cats_str = [_s(c) for c in categories]
+    idx = {c: i for i, c in enumerate(cats_str)}
+
+    # data_dict may be keyed by the original label types (int, np.str_, ...).
+    # Build a string-keyed mirror so the Welch fallback finds the samples
+    # regardless of the caller's key type.
+    data_by_str: Dict[str, object] = {}
+    if data_dict is not None:
+        for k, v in data_dict.items():
+            data_by_str[_s(k)] = v
+
+    # Build lookup with string-normalised tokens so mixed/numeric labels
+    # match cleanly.
+    lookup: Dict[str, dict] = {}
+    for res in (pairwise_results or []):
+        g1 = res.get("ref"); g2 = res.get("group")
+        if g1 is None or g2 is None:
+            continue
+        lookup[norm_token(g1, g2)] = res
+
+    candidates: List[dict] = []
+    skipped: List[dict] = []
+    seen = set()
+
+    bar_tops = np.asarray(bar_tops, dtype=float) if len(bar_tops) else np.array([0.0])
+
+    for tok in (selected_tokens or []):
+        if "\n" not in tok:
+            skipped.append({"token": tok, "reason": "malformed token"}); continue
+        a, b = tok.split("\n", 1)
+        a, b = _s(a), _s(b)
+        key = norm_token(a, b)
+        if key in seen:
+            continue
+        seen.add(key)
+        if a not in idx or b not in idx:
+            skipped.append({"token": key, "reason": "group not in current plot"})
+            continue
+
+        res = lookup.get(key)
+        p_adj = _padj(res) if res else None
+
+        # Welch fallback for missing pairs OR unusable p-values.
+        if (res is None or p_adj is None) and a in data_by_str and b in data_by_str:
+            p_fallback = _welch_pvalue(data_by_str[a], data_by_str[b])
+            if p_fallback is not None:
+                res = {"ref": a, "group": b, "p_raw": p_fallback, "p_adj": p_fallback,
+                       "_fallback": "welch"}
+                p_adj = p_fallback
+
+        if res is None or p_adj is None:
+            skipped.append({"token": key, "reason": "no p-value available"})
+            continue
+
+        if require_sig and p_adj > float(alpha):
+            skipped.append({"token": key, "reason": f"p={p_adj:.4g} > alpha"})
+            continue
+
+        i1, i2 = idx[a], idx[b]
+        lo, hi = sorted([i1, i2])
+        base_y = float(np.nanmax(bar_tops[lo:hi + 1])) + base_gap
+        candidates.append({
+            "x1": float(x[i1]), "x2": float(x[i2]),
+            "base_y": base_y,
+            "text": format_sig_marker(p_adj, sig_marker_mode),
+            "p_adj": p_adj,
+            "pair": (a, b),
+            "fallback": res.get("_fallback"),
+        })
+
+    brackets = _tiered_stack_brackets(candidates, stack_step, collision_k)
+    if brackets:
+        highest = max(b["y"] for b in brackets) + line_h
+    else:
+        highest = float(np.nanmax(bar_tops)) if len(bar_tops) else 1.0
+    required_ymax = highest * (1.0 + top_margin_factor)
+    return brackets, required_ymax, skipped
+
+
+def compute_brackets_default_only(
+    categories: Sequence,
+    pairwise_results: Sequence[dict],
+    alpha: float,
+    x: Sequence[float],
+    bar_tops: Sequence[float],
+    base_gap: float,
+    stack_step: float,
+    line_h: float,
+    default_ref,
+    sig_marker_mode: str = "stars",
+    collision_k: float = 1.0,
+    top_margin_factor: float = 0.05,
+    data_dict: Optional[Dict] = None,
+) -> Tuple[List[dict], float, List[dict]]:
+    """Convenience: brackets for every pair involving `default_ref`."""
+    ref = _s(default_ref)
+    tokens = [norm_token(ref, _s(c)) for c in categories if _s(c) != ref]
+    return compute_brackets_from_selection(
+        categories, pairwise_results, alpha, x, bar_tops,
+        base_gap, stack_step, line_h, tokens,
+        require_sig=True,
+        sig_marker_mode=sig_marker_mode,
+        collision_k=collision_k,
+        top_margin_factor=top_margin_factor,
+        data_dict=data_dict,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Rebuilt Custom-selector UI panel
+# ---------------------------------------------------------------------------
+
+class SignificanceSelectorPanel(ttk.LabelFrame):
+    """
+    Self-contained Tk panel for choosing pairwise comparisons.
+
+    Usage:
+        panel = SignificanceSelectorPanel(
+            parent,
+            get_categories=lambda: list(data_dict.keys()),
+            get_pairwise_results=lambda: last_results.get("pairwise_results", []),
+            get_alpha=lambda: float(alpha.get()),
+        )
+        panel.grid(...)
+
+        # Later, when plotting:
+        tokens   = panel.get_selected_tokens()
+        only_sig = panel.only_significant.get()
+
+    The panel exposes:
+        .only_significant  BooleanVar  ("Only draw significant" filter)
+        .selected_var      StringVar   (comma-joined tokens, for cfg round-trip)
+    """
+
+    def __init__(self, master,
+                 get_categories: Callable[[], Sequence],
+                 get_pairwise_results: Callable[[], Sequence[dict]] = lambda: [],
+                 get_alpha: Callable[[], float] = lambda: 0.05,
+                 **kwargs):
+        super().__init__(master, text="Custom comparison selector",
+                         padding=(6, 4), **kwargs)
+        self._get_cats = get_categories
+        self._get_pairs = get_pairwise_results
+        self._get_alpha = get_alpha
+
+        self.only_significant = tk.BooleanVar(value=False)
+        self.selected_var = tk.StringVar(value="")
+
+        self._tokens: List[str] = []             # available tokens
+        self._selected: List[str] = []           # chosen tokens (order preserved)
+
+        self._build_ui()
+        self.refresh_pairs()
+
+    # -- UI --------------------------------------------------------------
+    def _build_ui(self):
+        self.columnconfigure(1, weight=1)
+        self.columnconfigure(3, weight=1)
+        self.rowconfigure(2, weight=1)
+
+        ttk.Label(self, text="Available pairs:").grid(row=0, column=0,
+                                                      columnspan=2, sticky="w")
+        ttk.Label(self, text="Selected:").grid(row=0, column=2,
+                                               columnspan=2, sticky="w", padx=(8, 0))
+
+        avail_frame = ttk.Frame(self)
+        avail_frame.grid(row=1, column=0, columnspan=2, sticky="nsew",
+                         rowspan=2, padx=(0, 4))
+        avail_frame.columnconfigure(0, weight=1)
+        avail_frame.rowconfigure(1, weight=1)
+
+        self._filter_var = tk.StringVar()
+        self._filter_var.trace_add("write", lambda *_: self._apply_filter())
+        ttk.Entry(avail_frame, textvariable=self._filter_var
+                  ).grid(row=0, column=0, sticky="ew", pady=(0, 2))
+
+        self.avail_list = tk.Listbox(avail_frame, selectmode="extended",
+                                     exportselection=False, height=10)
+        self.avail_list.grid(row=1, column=0, sticky="nsew")
+        avail_sb = ttk.Scrollbar(avail_frame, orient="vertical",
+                                 command=self.avail_list.yview)
+        avail_sb.grid(row=1, column=1, sticky="ns")
+        self.avail_list.configure(yscrollcommand=avail_sb.set)
+
+        btn_col = ttk.Frame(self)
+        btn_col.grid(row=1, column=2, rowspan=2, sticky="ns", padx=4)
+        ttk.Button(btn_col, text="Add \u25b6",  width=10,
+                   command=self._on_add).pack(pady=2)
+        ttk.Button(btn_col, text="\u25c0 Remove", width=10,
+                   command=self._on_remove).pack(pady=2)
+        ttk.Separator(btn_col, orient="horizontal").pack(fill="x", pady=6)
+        ttk.Button(btn_col, text="Add all",       width=10,
+                   command=self._on_add_all).pack(pady=2)
+        ttk.Button(btn_col, text="Add sig. only", width=10,
+                   command=self._on_add_sig).pack(pady=2)
+        ttk.Button(btn_col, text="Clear",         width=10,
+                   command=self._on_clear).pack(pady=2)
+
+        sel_frame = ttk.Frame(self)
+        sel_frame.grid(row=1, column=3, rowspan=2, sticky="nsew")
+        sel_frame.columnconfigure(0, weight=1)
+        sel_frame.rowconfigure(0, weight=1)
+
+        self.sel_list = tk.Listbox(sel_frame, selectmode="extended",
+                                   exportselection=False, height=10)
+        self.sel_list.grid(row=0, column=0, sticky="nsew")
+        sel_sb = ttk.Scrollbar(sel_frame, orient="vertical",
+                               command=self.sel_list.yview)
+        sel_sb.grid(row=0, column=1, sticky="ns")
+        self.sel_list.configure(yscrollcommand=sel_sb.set)
+
+        opts = ttk.Frame(self)
+        opts.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(6, 0))
+        ttk.Checkbutton(
+            opts,
+            text="Only draw significant pairs (respect \u03b1)",
+            variable=self.only_significant,
+        ).pack(side="left")
+        self._status = ttk.Label(opts, text="", foreground="#556077")
+        self._status.pack(side="right")
+
+        ttk.Button(opts, text="Refresh from data",
+                   command=self.refresh_pairs).pack(side="right", padx=(8, 8))
+
+    # -- public API ------------------------------------------------------
+    def refresh_pairs(self):
+        """Re-read categories from the callback and rebuild available list.
+        Selected tokens still present remain selected."""
+        cats = self._get_cats() or []
+        self._tokens = build_pair_tokens(cats)
+        # Keep only still-valid selections.
+        valid = set(self._tokens)
+        self._selected = [t for t in self._selected if t in valid]
+        self._apply_filter()
+        self._render_selected()
+        self._sync_var()
+        self._update_status()
+
+    def get_selected_tokens(self) -> List[str]:
+        return list(self._selected)
+
+    def set_selected_tokens(self, tokens: Iterable[str]):
+        valid = set(self._tokens)
+        self._selected = [norm_token(*t.split("\n", 1)) for t in tokens
+                          if "\n" in t and norm_token(*t.split("\n", 1)) in valid]
+        self._render_selected()
+        self._sync_var()
+
+    def report_skipped(self, skipped: List[dict]):
+        """Called from the plotting code after drawing. Shows the user why
+        any selected pairs were not rendered."""
+        if not skipped:
+            self._status.configure(text=f"{len(self._selected)} pair(s) drawn.")
+            return
+        summary = "\n".join(f"  \u2022 {token_to_display(s['token'])}  \u2014  {s['reason']}"
+                            for s in skipped[:20])
+        more = "" if len(skipped) <= 20 else f"\n  ... and {len(skipped) - 20} more"
+        messagebox.showwarning(
+            "Some comparisons were skipped",
+            f"{len(skipped)} selected pair(s) could not be drawn:\n\n{summary}{more}",
+        )
+        self._status.configure(text=f"{len(skipped)} skipped \u2014 see warning.")
+
+    # -- internals -------------------------------------------------------
+    def _apply_filter(self):
+        needle = self._filter_var.get().strip().lower()
+        selected = set(self._selected)
+        self.avail_list.delete(0, "end")
+        for tok in self._tokens:
+            if tok in selected:
+                continue
+            disp = token_to_display(tok)
+            if needle and needle not in disp.lower():
+                continue
+            self.avail_list.insert("end", disp)
+
+    def _render_selected(self):
+        self.sel_list.delete(0, "end")
+        for tok in self._selected:
+            self.sel_list.insert("end", token_to_display(tok))
+
+    def _sync_var(self):
+        self.selected_var.set(",".join(self._selected))
+
+    def _update_status(self):
+        n_avail = len(self._tokens) - len(self._selected)
+        self._status.configure(text=f"{n_avail} available, {len(self._selected)} selected.")
+
+    def _on_add(self):
+        picks = [self.avail_list.get(i) for i in self.avail_list.curselection()]
+        added = 0
+        for disp in picks:
+            tok = display_to_token(disp)
+            if tok not in self._selected:
+                self._selected.append(tok); added += 1
+        if added:
+            self._apply_filter(); self._render_selected()
+            self._sync_var(); self._update_status()
+
+    def _on_remove(self):
+        picks = {self.sel_list.get(i) for i in self.sel_list.curselection()}
+        if not picks:
+            return
+        self._selected = [t for t in self._selected
+                          if token_to_display(t) not in picks]
+        self._apply_filter(); self._render_selected()
+        self._sync_var(); self._update_status()
+
+    def _on_add_all(self):
+        for tok in self._tokens:
+            if tok not in self._selected:
+                self._selected.append(tok)
+        self._apply_filter(); self._render_selected()
+        self._sync_var(); self._update_status()
+
+    def _on_add_sig(self):
+        alpha = self._get_alpha()
+        prs = self._get_pairs() or []
+        sig_keys = set()
+        for res in prs:
+            p = _padj(res)
+            if p is None or p > alpha: continue
+            g1, g2 = res.get("ref"), res.get("group")
+            if g1 is None or g2 is None: continue
+            sig_keys.add(norm_token(g1, g2))
+        if not sig_keys:
+            messagebox.showinfo(
+                "Add significant",
+                f"No significant pairs at alpha={alpha:g} in the last analysis."
+            )
+            return
+        added = 0
+        for tok in self._tokens:
+            if tok in sig_keys and tok not in self._selected:
+                self._selected.append(tok); added += 1
+        self._apply_filter(); self._render_selected()
+        self._sync_var(); self._update_status()
+        self._status.configure(text=f"Added {added} significant pair(s).")
+
+    def _on_clear(self):
+        if not self._selected: return
+        self._selected.clear()
+        self._apply_filter(); self._render_selected()
+        self._sync_var(); self._update_status()
+
+
+# ---------------------------------------------------------------------------
+# Small self-test (run:  python significance_selector.py)
+# ---------------------------------------------------------------------------
+
+# ===== END inlined significance_selector.py =====
 # deps 
 try: 
     from statsmodels.stats.multicomp import pairwise_tukeyhsd 
@@ -68,20 +563,30 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
     from tkinter import ttk, font as tkfont
 
     P = {
-        "bg":          "#EEF2F8",
-        "surface":     "#FFFFFF",
-        "surface_alt": "#F5F7FB",
-        "border":      "#D5DCE6",
-        "fg":          "#1B2433",
-        "fg_muted":    "#5B6677",
-        "accent":      "#3B5BDB",
-        "accent_hov":  "#4C6EF5",
-        "accent_act":  "#2F49B8",
+        # Refined, professional palette (slate + steel-blue accent)
+        "bg":          "#F1F4F9",   # workspace canvas
+        "surface":     "#FFFFFF",   # cards / inputs
+        "surface_alt": "#E9EEF5",   # subtle fills, table headers
+        "border":      "#CED6E2",   # 1px hairlines
+        "border_soft": "#E2E7F0",
+        "fg":          "#0F172A",   # slate-900
+        "fg_muted":    "#64748B",   # slate-500
+        "accent":      "#1D4ED8",   # blue-700  (deeper, more corporate)
+        "accent_hov":  "#2563EB",
+        "accent_act":  "#1E40AF",
         "accent_fg":   "#FFFFFF",
-        "danger":      "#E03131",
-        "tab_bg":      "#E3E9F2",
+        "accent_soft": "#DBE7FF",
+        "danger":      "#DC2626",
+        "success":     "#059669",
+        "tab_bg":      "#E4EAF3",
         "tab_sel":     "#FFFFFF",
+        # Neutral greys for scrollbars & section (labelframe) borders
+        "grey_border": "#B0B6BF",
+        "grey_thumb":  "#9AA1AB",
+        "grey_thumb_hov": "#7C838D",
+        "grey_trough": "#DDE1E6",
     }
+
 
     style = ttk.Style(root)
     try:
@@ -104,8 +609,9 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
         except Exception: pass
     try: tkfont.nametofont("TkHeadingFont").configure(family=family, size=10, weight="bold")
     except Exception: pass
-    heading_font = (family, 11, "bold")
-    title_font   = (family, 16, "bold")
+    heading_font = (family, 10, "bold")
+    subheading_font = (family, 9, "bold")
+    title_font   = (family, 17, "bold")
 
     # ---- Root + plain tk widget defaults ----
     root.configure(background=P["bg"])
@@ -149,10 +655,12 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
     style.configure("Muted.TLabel", background=P["bg"], foreground=P["fg_muted"])
     style.configure("Heading.TLabel", background=P["bg"], foreground=P["fg"], font=heading_font)
     style.configure("Title.TLabel", background=P["bg"], foreground=P["accent"], font=title_font)
-    style.configure("TLabelframe", background=P["bg"], foreground=P["fg_muted"],
-                    bordercolor=P["border"], relief="solid", borderwidth=1)
-    style.configure("TLabelframe.Label", background=P["bg"], foreground=P["fg_muted"],
-                    font=heading_font, padding=(4, 0))
+    style.configure("TLabelframe", background=P["bg"], foreground=P["accent"],
+                    bordercolor=P["grey_border"], relief="solid", borderwidth=1,
+                    padding=(10, 8))
+    style.configure("TLabelframe.Label", background=P["bg"], foreground=P["accent"],
+                    font=(family, 9, "bold"), padding=(6, 0))
+
     style.configure("TSeparator", background=P["border"])
 
     # Buttons
@@ -160,7 +668,7 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
                     background=P["surface"], foreground=P["fg"],
                     bordercolor=P["border"], lightcolor=P["surface"],
                     darkcolor=P["border"], focusthickness=0,
-                    padding=(12, 6), relief="flat")
+                    padding=(14, 7), relief="flat")
     style.map("TButton",
               background=[("active", P["surface_alt"]), ("pressed", P["border"])],
               foreground=[("disabled", P["fg_muted"])])
@@ -205,7 +713,7 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
     style.configure("Treeview",
                     background=P["surface"], fieldbackground=P["surface"],
                     foreground=P["fg"], bordercolor=P["border"],
-                    rowheight=26, borderwidth=0)
+                    rowheight=28, borderwidth=0)
     style.configure("Treeview.Heading",
                     background=P["surface_alt"], foreground=P["fg"],
                     font=heading_font, relief="flat", padding=(8, 6))
@@ -219,7 +727,7 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
                     tabmargins=(8, 6, 8, 0))
     style.configure("TNotebook.Tab",
                     background=P["tab_bg"], foreground=P["fg_muted"],
-                    padding=(16, 8), borderwidth=0, font=(family, 10, "bold"))
+                    padding=(18, 9), borderwidth=0, font=(family, 10, "bold"))
     style.map("TNotebook.Tab",
               background=[("selected", P["tab_sel"]), ("active", P["surface_alt"])],
               foreground=[("selected", P["accent"]), ("active", P["fg"])],
@@ -227,17 +735,18 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
 
     # Scrollbars / Progressbar / Scale / Paned
     style.configure("Vertical.TScrollbar",
-                    background=P["bg"], troughcolor=P["bg"],
-                    bordercolor=P["bg"], arrowcolor=P["fg_muted"],
+                    background=P["grey_thumb"], troughcolor=P["grey_trough"],
+                    bordercolor=P["grey_trough"], arrowcolor=P["fg"],
                     gripcount=0, relief="flat")
     style.configure("Horizontal.TScrollbar",
-                    background=P["bg"], troughcolor=P["bg"],
-                    bordercolor=P["bg"], arrowcolor=P["fg_muted"],
+                    background=P["grey_thumb"], troughcolor=P["grey_trough"],
+                    bordercolor=P["grey_trough"], arrowcolor=P["fg"],
                     gripcount=0, relief="flat")
     style.map("Vertical.TScrollbar",
-              background=[("active", P["border"]), ("pressed", P["accent"])])
+              background=[("active", P["grey_thumb_hov"]), ("pressed", P["grey_thumb_hov"])])
     style.map("Horizontal.TScrollbar",
-              background=[("active", P["border"]), ("pressed", P["accent"])])
+              background=[("active", P["grey_thumb_hov"]), ("pressed", P["grey_thumb_hov"])])
+
     style.configure("Horizontal.TProgressbar",
                     background=P["accent"], troughcolor=P["surface_alt"],
                     bordercolor=P["border"], lightcolor=P["accent"],
@@ -352,21 +861,23 @@ def _prettify_figure(fig):
     """Apply Prism-style polish to every axes in *fig* (idempotent, safe)."""
     try:
         for ax in fig.get_axes():
+            has_custom = getattr(ax, "_has_custom_linewidth", False)
             # Hide top/right spines, thicken remaining ones
             for side in ("top", "right"):
                 if side in ax.spines:
                     ax.spines[side].set_visible(False)
-            for side in ("left", "bottom"):
-                if side in ax.spines:
-                    ax.spines[side].set_linewidth(1.6)
-                    ax.spines[side].set_color("#222222")
-            # Ticks: outward, thick
-            ax.tick_params(axis="both", which="major",
-                           direction="out", length=6, width=1.6,
-                           colors="#222222", pad=5)
-            ax.tick_params(axis="both", which="minor",
-                           direction="out", length=3, width=1.0,
-                           colors="#222222")
+            if not has_custom:
+                for side in ("left", "bottom"):
+                    if side in ax.spines:
+                        ax.spines[side].set_linewidth(1.6)
+                        ax.spines[side].set_color("#222222")
+                # Ticks: outward, thick
+                ax.tick_params(axis="both", which="major",
+                               direction="out", length=6, width=1.6,
+                               colors="#222222", pad=5)
+                ax.tick_params(axis="both", which="minor",
+                               direction="out", length=3, width=1.0,
+                               colors="#222222")
             # Bold-ish axis labels and title
             try:
                 ax.xaxis.label.set_fontweight("bold")
@@ -399,19 +910,72 @@ def _fmt_cell(v):
 
 
 def _attach_pan_zoom(canvas, fig):
-    """Cursor-anchored scroll zoom + Shift/middle drag pan + double-click reset.
-    Works on every Axes in `fig`. The matplotlib toolbar still works alongside."""
-    state = {"home": None, "pan": None}
+    """Cursor-anchored scroll zoom + Shift/middle drag pan + double-click reset
+    + keypad controls (arrows / numpad 2468 pan, + / - / numpad zoom, 0 reset).
+    Bar-style axes keep their y=0 baseline locked to the x-axis while zooming/panning."""
+    state = {"home": None, "pan": None, "baseline": {}}
+    widget = canvas.get_tk_widget()
+
+    def _has_bars(ax):
+        try:
+            return any(getattr(container, "patches", None) for container in ax.containers)
+        except Exception:
+            return False
+
+    def _baseline_for(ax, ylim=None):
+        """Lock bar graphs whose lower y-limit starts at/near 0 to y=0."""
+        try:
+            if ax in state["baseline"]:
+                return state["baseline"].get(ax)
+            if ylim is None:
+                ylim = ax.get_ylim()
+            y0, y1 = float(ylim[0]), float(ylim[1])
+            rng = abs(y1 - y0) or 1.0
+            baseline = 0.0 if _has_bars(ax) and abs(y0) <= rng * 0.02 else None
+            state["baseline"][ax] = baseline
+            return baseline
+        except Exception:
+            return None
+
+    def _apply_limits(ax, xlim, ylim):
+        ax.set_xlim(*xlim)
+        baseline = _baseline_for(ax, ylim)
+        if baseline is None:
+            ax.set_ylim(*ylim)
+            return
+        lo, hi = float(ylim[0]), float(ylim[1])
+        if hi <= baseline:
+            hi = baseline + max(abs(hi - lo), 1e-9)
+        ax.set_ylim(baseline, hi)
 
     def _save_home():
         try:
             state["home"] = [(ax, ax.get_xlim(), ax.get_ylim()) for ax in fig.axes]
+            state["baseline"] = {}
+            for ax, _xl, yl in state["home"]:
+                _baseline_for(ax, yl)
         except Exception:
             state["home"] = None
     try:
-        canvas.get_tk_widget().after(60, _save_home)
+        widget.after(60, _save_home)
     except Exception:
         _save_home()
+
+    # Freeze axes positions so pan/zoom cannot re-flow the layout and push
+    # bars away from their axis. Constrained/tight layout runs once, then off.
+    def _freeze_layout():
+        try:
+            fig.canvas.draw()
+            fig.set_layout_engine("none")
+        except Exception:
+            try:
+                fig.set_tight_layout(False)
+            except Exception:
+                pass
+    try:
+        widget.after(80, _freeze_layout)
+    except Exception:
+        _freeze_layout()
 
     def _ax_at(event):
         if getattr(event, "inaxes", None) is not None:
@@ -424,23 +988,74 @@ def _attach_pan_zoom(canvas, fig):
                 continue
         return None
 
+    def _current_ax():
+        # Prefer the axis under the pointer; else the first visible axis.
+        try:
+            x = widget.winfo_pointerx() - widget.winfo_rootx()
+            y = widget.winfo_pointery() - widget.winfo_rooty()
+            # Tk y is top-down; matplotlib bbox y is bottom-up
+            h = widget.winfo_height()
+            for ax in fig.axes:
+                if ax.get_visible() and ax.bbox.contains(x, h - y):
+                    return ax
+        except Exception:
+            pass
+        return fig.axes[0] if fig.axes else None
+
+    def _zoom_ax(ax, factor, xdata=None, ydata=None):
+        x0, x1 = ax.get_xlim()
+        y0, y1 = ax.get_ylim()
+        if xdata is None:
+            xdata = 0.5 * (x0 + x1)
+        if ydata is None:
+            ydata = 0.5 * (y0 + y1)
+        new_xlim = (xdata - (xdata - x0) * factor, xdata + (x1 - xdata) * factor)
+        baseline = _baseline_for(ax, (y0, y1))
+        if baseline is None:
+            new_ylim = (ydata - (ydata - y0) * factor, ydata + (y1 - ydata) * factor)
+        else:
+            new_ylim = (baseline, baseline + (y1 - baseline) * factor)
+        _apply_limits(ax, new_xlim, new_ylim)
+        canvas.draw_idle()
+
+    def _pan_ax(ax, fx, fy):
+        x0, x1 = ax.get_xlim()
+        y0, y1 = ax.get_ylim()
+        dx = (x1 - x0) * fx
+        dy = (y1 - y0) * fy
+        baseline = _baseline_for(ax, (y0, y1))
+        if baseline is None:
+            new_ylim = (y0 + dy, y1 + dy)
+        else:
+            new_ylim = (baseline, max(baseline + 1e-9, y1 + dy))
+        _apply_limits(ax, (x0 + dx, x1 + dx), new_ylim)
+        canvas.draw_idle()
+
+    def _reset():
+        if not state["home"]:
+            return
+        for ax, xl, yl in state["home"]:
+            _apply_limits(ax, xl, yl)
+        canvas.draw_idle()
+
     def on_scroll(event):
         ax = _ax_at(event)
         if ax is None:
             return
         base = 1.2
         factor = 1.0 / base if event.button == "up" else base
-        x0, x1 = ax.get_xlim()
-        y0, y1 = ax.get_ylim()
         try:
             xdata, ydata = ax.transData.inverted().transform((event.x, event.y))
         except Exception:
-            xdata, ydata = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-        ax.set_xlim(xdata - (xdata - x0) * factor, xdata + (x1 - xdata) * factor)
-        ax.set_ylim(ydata - (ydata - y0) * factor, ydata + (y1 - ydata) * factor)
-        canvas.draw_idle()
+            xdata = ydata = None
+        _zoom_ax(ax, factor, xdata, ydata)
 
     def on_press(event):
+        # Give the canvas keyboard focus on any click so keypad controls work.
+        try:
+            widget.focus_set()
+        except Exception:
+            pass
         is_pan = (event.button == 2) or (
             event.button == 1 and isinstance(event.key, str) and "shift" in event.key
         )
@@ -462,22 +1077,53 @@ def _attach_pan_zoom(canvas, fig):
         except Exception:
             return
         dx, dy = p0[0] - p1[0], p0[1] - p1[1]
-        ax.set_xlim(xlim[0] + dx, xlim[1] + dx)
-        ax.set_ylim(ylim[0] + dy, ylim[1] + dy)
+        baseline = _baseline_for(ax, ylim)
+        if baseline is None:
+            new_ylim = (ylim[0] + dy, ylim[1] + dy)
+        else:
+            new_ylim = (baseline, max(baseline + 1e-9, ylim[1] + dy))
+        _apply_limits(ax, (xlim[0] + dx, xlim[1] + dx), new_ylim)
         canvas.draw_idle()
 
     def on_release(event):
         state["pan"] = None
-        if getattr(event, "dblclick", False) and state["home"]:
-            for ax, xl, yl in state["home"]:
-                ax.set_xlim(xl)
-                ax.set_ylim(yl)
-            canvas.draw_idle()
+        if getattr(event, "dblclick", False):
+            _reset()
+
+    def on_key(event):
+        ax = _current_ax()
+        if ax is None:
+            return
+        k = (event.keysym or "").lower()
+        step = 0.1  # 10% of current view per keypress
+        if k in ("left", "kp_left", "kp_4"):
+            _pan_ax(ax, -step, 0)
+        elif k in ("right", "kp_right", "kp_6"):
+            _pan_ax(ax, step, 0)
+        elif k in ("up", "kp_up", "kp_8"):
+            _pan_ax(ax, 0, step)
+        elif k in ("down", "kp_down", "kp_2"):
+            _pan_ax(ax, 0, -step)
+        elif k in ("plus", "kp_add", "equal"):
+            _zoom_ax(ax, 1.0 / 1.2)
+        elif k in ("minus", "kp_subtract", "underscore"):
+            _zoom_ax(ax, 1.2)
+        elif k in ("0", "kp_0", "home"):
+            _reset()
 
     canvas.mpl_connect("scroll_event", on_scroll)
     canvas.mpl_connect("button_press_event", on_press)
     canvas.mpl_connect("motion_notify_event", on_motion)
     canvas.mpl_connect("button_release_event", on_release)
+
+    # Tk-level key bindings — matplotlib's key_press_event doesn't fire for
+    # every numpad key on every backend, so bind directly on the widget.
+    try:
+        widget.configure(takefocus=1)
+        widget.bind("<Enter>", lambda e: widget.focus_set(), add="+")
+        widget.bind("<Key>", on_key, add="+")
+    except Exception:
+        pass
 
 
 class ResultsPanel(ttk.Frame):
@@ -604,13 +1250,12 @@ class ResultsPanel(ttk.Frame):
         # Use constrained_layout so labels/titles fit the Tk canvas at any size,
         # and re-apply on container resize. Zoom/pan only change axis limits,
         # so axes positions stay stable while the graph keeps its scale.
+        # Run layout ONCE, then freeze so pan/zoom cannot shift axes and
+        # push bars away from their axis (_attach_pan_zoom also disables it).
         try:
-            fig.set_layout_engine("constrained")
+            fig.tight_layout(pad=0.5)
         except Exception:
-            try:
-                fig.tight_layout()
-            except Exception:
-                pass
+            pass
         canvas.draw()
         def _on_resize(event, _f=fig, _c=canvas):
             try:
@@ -794,6 +1439,8 @@ def load_data(file_path: Optional[str], sheet: Optional[str] = None) -> Tuple[Di
 # NEW: Edge color + hatch (pattern) support
 EDGE_COLORS = {}  # e.g., {"Group1": "black", "Group2": None}
 HATCHES = {}      # e.g., {"Group1": "//", "Group2": "xx", "Group3": ""}
+ERROR_COLORS = {}  # per-group error bar color
+POINT_COLORS = {}  # per-group point/marker color
 
 # Rotating infill patterns auto-assigned per category (in addition to color).
 HATCH_PALETTE = ["//", "xx", "..", "++", "\\\\", "oo", "**", "||", "--", "OO"]
@@ -1462,8 +2109,27 @@ def build_series_means(categories: List[str], df: pd.DataFrame, series_factor: O
         means = [] 
         sub = df[df[series_factor].astype(str) == lvl] 
         for g in categories: 
-            means.append(sub[sub["group"] == g]["value"].mean()) 
+            vals = sub[sub["group"] == g]["value"].dropna()
+            means.append(vals.mean() if len(vals) else np.nan) 
         out[str(lvl)] = np.array(means, dtype=float) 
+    return out 
+
+def build_series_sems(categories: List[str], df: pd.DataFrame, series_factor: Optional[str]) -> Dict[str, np.ndarray]: 
+    if not series_factor or series_factor not in df.columns: 
+        sems = []
+        for g in categories:
+            vals = df[df["group"] == g]["value"].dropna().to_numpy(dtype=float)
+            sems.append(np.std(vals, ddof=1) / np.sqrt(len(vals)) if len(vals) > 1 else 0.0)
+        return {"All": np.array(sems, dtype=float)} 
+    levels = series_levels(df, series_factor) 
+    out: Dict[str, np.ndarray] = {} 
+    for lvl in levels: 
+        sems = [] 
+        sub = df[df[series_factor].astype(str) == lvl] 
+        for g in categories: 
+            vals = sub[sub["group"] == g]["value"].dropna().to_numpy(dtype=float)
+            sems.append(np.std(vals, ddof=1) / np.sqrt(len(vals)) if len(vals) > 1 else 0.0)
+        out[str(lvl)] = np.array(sems, dtype=float) 
     return out 
 def build_group_x(categories: List[str], df: pd.DataFrame, x_col: Optional[str]) -> np.ndarray: 
     if not x_col or x_col not in df.columns: 
@@ -1534,34 +2200,63 @@ def plot_strip(ax, categories, data, colors, jitter=0.08):
     for i, cat in enumerate(categories): 
         y = np.asarray(data[cat], dtype=float) 
         xj = x[i] + rng.normal(0, jitter, size=len(y)) 
-        ax.scatter(xj, y, s=28, color=colors.get(cat,"#999999"), 
-                   edgecolor="#444444", linewidths=0.6, alpha=1.0, zorder=3) 
+        pc = POINT_COLORS.get(cat, colors.get(cat, "#999999"))
+        ax.scatter(xj, y, s=28, color=pc,
+                   edgecolor=pc, linewidths=0.6, alpha=1.0, zorder=3) 
     ax.set_xticks(x) 
     ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
     return ax 
+
+def _set_hardcoded_bar_gap(ax, x_positions, bar_width=0.70):
+    """Keep a fixed, hardcoded visual gap between the y-axis and nearest bar."""
+    x_positions = np.asarray(x_positions, dtype=float)
+    if len(x_positions) == 0:
+        return
+    hardcoded_gap = 0.08  # exact gap from y-axis to closest bar edge, in x-axis units
+    half_width = float(bar_width) / 2.0
+    ax.set_xlim(float(x_positions[0]) - half_width - hardcoded_gap,
+                float(x_positions[-1]) + half_width + hardcoded_gap)
+    ax.margins(x=0)
+    ax.autoscale(enable=False, axis="x")
+
 def plot_mean_ci(ax, categories, means, ci_half, colors, bar=False, line=False, ci_label="95% CI"): 
     x = np.arange(len(categories)) 
+    bar_width = 0.70
     if bar: 
         for i, cat in enumerate(categories): 
-            ax.bar(x[i], means[i], width=0.70, color=colors.get(cat, "#999999"),
-                   # edgecolor doubles as the hatch color in matplotlib;
-                   # keep linewidth=0 so the pattern is colored without
-                   # drawing a thick outline around the bar.
+            ax.bar(x[i], means[i], width=bar_width, color=colors.get(cat, "#999999"),
                    edgecolor=EDGE_COLORS.get(cat, "#444444"),
                    linewidth=0,
                    hatch=clean_hatch(HATCHES.get(cat, "")), alpha=0.80, zorder=1) 
-        ax.errorbar(x, means, yerr=ci_half, fmt="None", ecolor="black", 
-                    elinewidth=1.5, capsize=6, capthick=1.5, zorder=2, label=ci_label) 
+        for i, cat in enumerate(categories):
+            ax.errorbar(x[i], means[i], yerr=ci_half[i], fmt="None",
+                        ecolor=ERROR_COLORS.get(cat, "black"),
+                        elinewidth=1.5, capsize=6, capthick=1.5, zorder=2,
+                        label=(ci_label if i == 0 else None))
     elif line: 
-        ax.plot(x, means, color="#333333", marker="o", lw=1.8, zorder=2, label="Mean") 
-        ax.errorbar(x, means, yerr=ci_half, fmt="None", ecolor="#333333", 
-                    elinewidth=1.2, capsize=5, capthick=1.2, zorder=2, label=ci_label) 
+        ax.plot(x, means, color="#333333", marker=None, lw=1.8, zorder=2, label="Mean")
+        for i, cat in enumerate(categories):
+            ax.plot(x[i], means[i], marker="o",
+                    color=POINT_COLORS.get(cat, "#333333"),
+                    markeredgecolor=POINT_COLORS.get(cat, "#333333"),
+                    zorder=3)
+            ax.errorbar(x[i], means[i], yerr=ci_half[i], fmt="None",
+                        ecolor=ERROR_COLORS.get(cat, "#333333"),
+                        elinewidth=1.2, capsize=5, capthick=1.2, zorder=2,
+                        label=(ci_label if i == 0 else None))
     else: 
-        ax.errorbar(x, means, yerr=ci_half, fmt="o", color="#333333", 
-                    ecolor="black", elinewidth=1.5, capsize=6, capthick=1.5, zorder=3, label=ci_label) 
+        for i, cat in enumerate(categories):
+            ax.errorbar(x[i], means[i], yerr=ci_half[i], fmt="o",
+                        color=POINT_COLORS.get(cat, "#333333"),
+                        ecolor=ERROR_COLORS.get(cat, "black"),
+                        elinewidth=1.5, capsize=6, capthick=1.5, zorder=3,
+                        label=(ci_label if i == 0 else None))
     ax.set_xticks(x) 
     ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
+    if bar:
+        _set_hardcoded_bar_gap(ax, x, bar_width)
     return ax 
+
 def plot_line_means(ax, categories, means): 
     x = np.arange(len(categories)) 
     ax.plot(x, means, marker="o", color="#2F3B52", lw=1.8) 
@@ -1587,20 +2282,72 @@ def plot_area_quartiles(ax, categories, data):
     ax.set_xticks(x) 
     ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
     return ax 
-def plot_multi_lines(ax, x_vec: np.ndarray, categories: List[str], series_means: Dict[str, np.ndarray], colors: Dict[str, str]): 
+def plot_multi_lines(ax, x_vec: np.ndarray, categories: List[str], series_means: Dict[str, np.ndarray], colors: Dict[str, str], series_sems: Optional[Dict[str, np.ndarray]] = None, point_colors: Optional[Dict[str, str]] = None, error_colors: Optional[Dict[str, str]] = None, x_axis_label: str = "", xtick_fontsize: float = 10, ytick_fontsize: float = 10): 
+    # Distinct markers for each series (matching GraphPad Prism conventions)
+    prism_markers = ["o", "s", "^", "v", "D", "p", "P", "*", "X", "h"]
+    # Distinct default palette matching fluorescence / pharmacological standards
+    prism_palette = ["#0000FF", "#E60000", "#00A000", "#9400D3", "#FF7F00", "#00CED1", "#8B4513", "#FF1493"]
+    
+    x_positions = x_vec if (x_vec is not None and np.all(np.isfinite(x_vec))) else np.arange(len(categories))
+    
     for i, (series, y) in enumerate(series_means.items()): 
-        col = colors.get(series, "#2F3B52") 
-        ax.plot(x_vec, y, marker="o", lw=1.8, color=col, label=str(series)) 
-    ax.legend(loc="best", fontsize=9) 
-    ax.set_xticks(x_vec if np.all(np.isfinite(x_vec)) else np.arange(len(categories))) 
-    ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
+        marker = prism_markers[i % len(prism_markers)]
+        col = colors.get(series) if (colors and series in colors) else prism_palette[i % len(prism_palette)]
+        pt_col = (point_colors.get(series) if (point_colors and series in point_colors) else col)
+        ec_col = (error_colors.get(series) if (error_colors and series in error_colors) else col)
+        
+        yerr = None
+        if series_sems is not None and series in series_sems:
+            yerr = series_sems[series]
+            
+        if yerr is not None:
+            ax.errorbar(
+                x_positions, y, yerr=yerr,
+                label=str(series),
+                color=col,
+                marker=marker,
+                markerfacecolor=pt_col,
+                markeredgecolor=pt_col,
+                markersize=6.5,
+                linewidth=1.4,
+                capsize=4,
+                capthick=1.2,
+                elinewidth=1.2,
+                ecolor=ec_col,
+                clip_on=False,
+                zorder=3 + i
+            )
+        else:
+            ax.plot(
+                x_positions, y,
+                marker=marker,
+                markerfacecolor=pt_col,
+                markeredgecolor=pt_col,
+                markersize=6.5,
+                lw=1.4,
+                color=col,
+                label=str(series),
+                clip_on=False,
+                zorder=3 + i
+            )
+            
+    # External legend added after plotting.
+    ax.set_xticks(x_positions) 
+    ax.set_xticklabels(categories, rotation=0 if len(str(categories[0])) <= 4 else 45, ha="center" if len(str(categories[0])) <= 4 else "right", fontsize=xtick_fontsize, fontweight="bold")
+    if x_axis_label:
+        ax.set_xlabel(x_axis_label, fontsize=12, fontweight="bold", labelpad=6)
+    # If 0 is on the x-axis, align it directly under the vertical y-axis
+    if len(x_positions) > 0:
+        first_cat = str(categories[0]).strip().lower() if categories else ""
+        starts_at_zero = np.isclose(x_positions[0], 0.0) or first_cat == "0" or (first_cat.startswith("0") and (len(first_cat) == 1 or not first_cat[1].isdigit()))
+        if starts_at_zero:
+            ax.set_xlim(left=0.0)
     return ax 
 def plot_multi_areas(ax, x_vec: np.ndarray, categories: List[str], series_means: Dict[str, np.ndarray], colors: Dict[str, str]): 
     for series, y in series_means.items(): 
         col = colors.get(series, "#4E79A7") 
         ax.fill_between(x_vec, y, 0, color=col, alpha=0.35, step=None, label=str(series)) 
         ax.plot(x_vec, y, color=col, lw=1.2) 
-    ax.legend(loc="best", fontsize=9) 
     ax.set_xticks(x_vec if np.all(np.isfinite(x_vec)) else np.arange(len(categories))) 
     ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
     return ax 
@@ -1652,8 +2399,7 @@ def run_and_plot_regressions(ax, x_vec: np.ndarray, categories: List[str],
         xfit = np.linspace(np.nanmin(x[mask]), np.nanmax(x[mask]), 200) 
         yfit = a + b * xfit 
         col = colors.get(series, "#2F3B52") 
-        per_line_label = f"{series} — Regression (series), R²={r2:.3f}" 
-        ax.plot(xfit, yfit, lw=2.0, color=col, label=per_line_label) 
+        ax.plot(xfit, yfit, lw=2.0, color=col, label=str(series)) 
         ax.scatter(x[mask], y[mask], s=28, color=col, edgecolor="#333333", zorder=3) 
     if r2_values: 
         reg_name = "Regression (series)" 
@@ -1666,7 +2412,6 @@ def run_and_plot_regressions(ax, x_vec: np.ndarray, categories: List[str],
             bbox=dict(facecolor="white", edgecolor="#888", 
                       boxstyle="round,pad=0.3", alpha=0.85) 
         ) 
-    ax.legend(loc="best", fontsize=9) 
     ax.set_xticks(x_vec if np.all(np.isfinite(x_vec)) else np.arange(len(categories))) 
     ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
     return ax 
@@ -1694,143 +2439,85 @@ def run_and_plot_regression_global(ax, x_vec: np.ndarray, categories: List[str],
         fontsize=10, color="#1f1f1f", 
         bbox=dict(facecolor="white", edgecolor="#888", boxstyle="round,pad=0.3", alpha=0.85) 
     ) 
-    ax.legend(loc="best", fontsize=9) 
     ax.set_xticks(x_vec if np.all(np.isfinite(x_vec)) else np.arange(len(categories))) 
     ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
     return ax 
 # ---------------------------------------------------------------------
 # Execute analysis 
-def compute_brackets_default_only( 
-    categories, 
-    pairwise_results, 
-    alpha, 
-    x, 
-    bar_tops, 
-    base_gap, 
-    stack_step, 
-    line_h, 
-    default_ref, 
-    sig_marker_mode, 
-    collision_k, 
-    top_margin_factor 
-): 
-    """Compute brackets for pairwise comparisons that involve the default reference group only. 
-    Returns: bracket_layout (list of dicts), required_ymax (float)""" 
-    def _padj(res): 
-        p = res.get("p_adj") 
-        if p is None: 
-            p = res.get("p_raw") 
-        try: 
-            return float(p) 
-        except Exception: 
-            return None 
-    idx = {g: i for i, g in enumerate(categories)} 
-    comparisons = [] 
-    for res in (pairwise_results or []): 
-        g1 = res.get("ref") 
-        g2 = res.get("group") 
-        if (g1 not in idx) or (g2 not in idx): 
-            continue 
-        if default_ref not in (g1, g2): 
-            continue 
-        p_adj = _padj(res) 
-        if p_adj is None or p_adj > alpha: 
-            continue 
-        i1, i2 = idx[g1], idx[g2] 
-        lo, hi = sorted([i1, i2]) 
-        base_y = float(np.nanmax(bar_tops[lo:hi+1])) + base_gap 
-        comparisons.append({"x1": float(x[i1]), "x2": float(x[i2]), "base_y": base_y, 
-                            "text": format_sig_marker(p_adj, sig_marker_mode)}) 
-    comparisons.sort(key=lambda d: abs(d["x2"] - d["x1"])) 
-    brackets = [] 
-    def _x_overlaps(b1, b2, eps=1e-9): 
-        lo1, hi1 = min(b1["x1"], b1["x2"]), max(b1["x1"], b1["x2"]) 
-        lo2, hi2 = min(b2["x1"], b2["x2"]), max(b2["x1"], b2["x2"]) 
-        return not (hi1 < lo2 - eps or hi2 < lo1 - eps) 
-    for c in comparisons: 
-        y = c["base_y"] 
-        while any((_x_overlaps(c, b)) and (abs(y - b["y"]) < (stack_step * collision_k)) for b in brackets): 
-            y += stack_step 
-        brackets.append({"x1": c["x1"], "x2": c["x2"], "y": y, "text": c["text"]}) 
-    highest_bracket_y = max([b["y"] for b in brackets], default=max(bar_tops)) + line_h 
-    required_ymax = highest_bracket_y * (1.0 + top_margin_factor) 
-    return brackets, required_ymax 
-def compute_brackets_from_selection( 
-    categories, 
-    pairwise_results, 
-    alpha, 
-    x, 
-    bar_tops, 
-    base_gap, 
-    stack_step, 
-    line_h, 
-    selected_tokens, 
-    require_sig, 
-    sig_marker_mode, 
-    collision_k, 
-    top_margin_factor 
-): 
-    """Compute brackets for selected pairs (Custom mode or All pairs). 
-    Returns: bracket_layout (list of dicts), required_ymax (float)""" 
-    def _padj(res): 
-        p = res.get("p_adj") 
-        if p is None: 
-            p = res.get("p_raw") 
-        try: 
-            return float(p) 
-        except Exception: 
-            return None 
-    def _norm_token(a, b): 
-        return f"{a}\n{b}" if a < b else f"{b}\n{a}" 
-    lookup = {} 
-    for res in (pairwise_results or []): 
-        g1, g2 = res.get("ref"), res.get("group") 
-        if g1 and g2: 
-            lookup[_norm_token(g1, g2)] = res 
-    idx = {g: i for i, g in enumerate(categories)} 
-    candidates = [] 
-    for tok in (selected_tokens or []): 
-        if "\n" not in tok: 
-            continue 
-        a, b = tok.split("\n", 1) 
-        norm = _norm_token(a, b) 
-        res = lookup.get(norm) 
-        if not res: 
-            continue 
-        p_adj = _padj(res) 
-        if require_sig and (p_adj is None or p_adj > alpha): 
-            continue 
-        if a not in idx or b not in idx: 
-            continue 
-        i1, i2 = idx[a], idx[b] 
-        lo, hi = sorted([i1, i2]) 
-        base_y = float(np.nanmax(bar_tops[lo:hi+1])) + base_gap 
-        candidates.append({"x1": float(x[i1]), "x2": float(x[i2]), "base_y": base_y, 
-                           "text": format_sig_marker(p_adj, sig_marker_mode)}) 
-    candidates.sort(key=lambda d: abs(d["x2"] - d["x1"])) 
-    brackets = [] 
-    def _x_overlaps(b1, b2, eps=1e-9): 
-        lo1, hi1 = min(b1["x1"], b1["x2"]), max(b1["x1"], b1["x2"]) 
-        lo2, hi2 = min(b2["x1"], b2["x2"]), max(b2["x1"], b2["x2"]) 
-        return not (hi1 < lo2 - eps or hi2 < lo1 - eps) 
-    for c in candidates: 
-        y = c["base_y"] 
-        while any((_x_overlaps(c, b)) and (abs(y - b["y"]) < (stack_step * collision_k)) for b in brackets): 
-            y += stack_step 
-        brackets.append({"x1": c["x1"], "x2": c["x2"], "y": y, "text": c["text"]}) 
-    highest_bracket_y = max([b["y"] for b in brackets], default=max(bar_tops)) + line_h 
-    required_ymax = highest_bracket_y * (1.0 + top_margin_factor) 
-    return brackets, required_ymax 
-def draw_cross_graph_bracket(fig, ax1, ax2, x1, x2, y, text, line_h=0.02): 
+# ---------------------------------------------------------------------------
+# Tiered significance-bracket stacking (Origin/Prism-style pyramid layout).
+# Wider brackets are forced STRICTLY above any shorter bracket whose x-range
+# they overlap, so an A-C bracket always rides on top of A-B and B-C instead
+# of colliding at the same height.
+# ---------------------------------------------------------------------------
+def _bracket_x_overlaps(b1, b2, eps=1e-9):
+    lo1, hi1 = min(b1["x1"], b1["x2"]), max(b1["x1"], b1["x2"])
+    lo2, hi2 = min(b2["x1"], b2["x2"]), max(b2["x1"], b2["x2"])
+    return not (hi1 < lo2 - eps or hi2 < lo1 - eps)
+
+def _tiered_stack_brackets(comparisons, stack_step, collision_k):
+    """Sort shortest->longest, then place each bracket strictly above every
+    already-placed bracket whose x-range it overlaps."""
+    comparisons = sorted(
+        comparisons,
+        key=lambda d: (abs(d["x2"] - d["x1"]), d.get("base_y", 0.0)),
+    )
+    min_gap = stack_step * max(1.0, float(collision_k))
+    placed = []
+    for c in comparisons:
+        y = c["base_y"]
+        overlapping_ys = [b["y"] for b in placed if _bracket_x_overlaps(c, b)]
+        if overlapping_ys:
+            y = max(y, max(overlapping_ys) + min_gap)
+        placed.append({"x1": c["x1"], "x2": c["x2"], "y": y, "text": c["text"]})
+    return placed
+
+def _bracket_xy(x1, x2, y, line_h, style, bar_tops=None, base_gap=0.0):
+    """Return (xs, ys) for a significance bracket line.
+    Styles: "line" (top only), "ticks" (short end ticks),
+            "ticks_long" (end ticks reaching just above highest bar between x1..x2).
+    Back-compat aliases: full->ticks, top->line, top_ticks->ticks.
+    """
+    s = (style or "ticks").strip().lower()
+    aliases = {"full": "ticks", "top": "line", "top_ticks": "ticks"}
+    s = aliases.get(s, s)
+    top_y = y + line_h
+    if s == "line":
+        return [x1, x2], [top_y, top_y]
+    if s == "ticks_long" and bar_tops is not None:
+        gap = max(base_gap * 0.25, line_h * 0.15)
+        def _base_for(xi):
+            try:
+                bt = bar_tops[int(round(xi))]
+            except Exception:
+                bt = y
+            b = bt + gap
+            if b >= top_y:
+                b = top_y - line_h * 0.15
+            return b
+        b1 = _base_for(x1); b2 = _base_for(x2)
+        return ([x1, x1, x2, x2], [b1, top_y, top_y, b2])
+    # "ticks" short end ticks
+    t = line_h * 0.45
+    return ([x1, x1, x2, x2], [top_y - t, top_y, top_y, top_y - t])
+def draw_cross_graph_bracket(fig, ax1, ax2, x1, x2, y, text, line_h=0.02, style="full"): 
     """Draw a significance bracket spanning two subplots.""" 
     p1 = ax1.transData.transform((x1, y)) 
     p2 = ax2.transData.transform((x2, y)) 
     inv = fig.transFigure.inverted() 
     fp1 = inv.transform(p1) 
     fp2 = inv.transform(p2) 
-    line = plt.Line2D([fp1[0], fp1[0], fp2[0], fp2[0]], 
-                      [fp1[1], fp1[1]+line_h, fp2[1]+line_h, fp2[1]], 
-                      transform=fig.transFigure, color='black', lw=1.2, zorder=10) 
+    s = (style or "full").strip().lower()
+    if s == "top":
+        xs = [fp1[0], fp2[0]]; ys = [fp1[1]+line_h, fp2[1]+line_h]
+    elif s == "top_ticks":
+        t = line_h * 0.45
+        xs = [fp1[0], fp1[0], fp2[0], fp2[0]]
+        ys = [fp1[1]+line_h-t, fp1[1]+line_h, fp2[1]+line_h, fp2[1]+line_h-t]
+    else:
+        xs = [fp1[0], fp1[0], fp2[0], fp2[0]]
+        ys = [fp1[1], fp1[1]+line_h, fp2[1]+line_h, fp2[1]]
+    line = plt.Line2D(xs, ys, transform=fig.transFigure, color='black', lw=1.2, zorder=10) 
     fig.add_artist(line) 
     fig.text((fp1[0]+fp2[0])/2, fp1[1]+line_h, text, 
              ha='center', va='bottom', fontsize=8, color='black') 
@@ -1876,6 +2563,9 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
             return d
     _yls_fs = _fs(cfg.get("y_label_fontsize"), 15)
     _ytk_fs = _fs(cfg.get("y_tick_fontsize"), 10)
+    _ylabel_pad = _fs(cfg.get("y_label_pad"), 8)
+    _xls_fs = _fs(cfg.get("x_label_fontsize"), 12)
+    _xtk_fs = _fs(cfg.get("x_tick_fontsize"), 8)
     _sig_fs = _fs(cfg.get("sig_fontsize"), 10)
     base_gap_factor = _get_float(cfg["base_gap_factor"], 0.08) 
     stack_step_factor= _get_float(cfg["stack_step_factor"], 0.09) 
@@ -1908,6 +2598,24 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     for k, v in user_hatch_colors.items():
         if isinstance(v, str) and v.startswith("#") and len(v) in (4, 7):
             EDGE_COLORS[k] = v
+    try:
+        user_error_colors = json.loads(cfg.get("error_colors_json", "{}")) or {}
+        if not isinstance(user_error_colors, dict): user_error_colors = {}
+    except Exception:
+        user_error_colors = {}
+    try:
+        user_point_colors = json.loads(cfg.get("point_colors_json", "{}")) or {}
+        if not isinstance(user_point_colors, dict): user_point_colors = {}
+    except Exception:
+        user_point_colors = {}
+    ERROR_COLORS.clear()
+    for k, v in user_error_colors.items():
+        if isinstance(v, str) and v.startswith("#") and len(v) in (4, 7):
+            ERROR_COLORS[k] = v
+    POINT_COLORS.clear()
+    for k, v in user_point_colors.items():
+        if isinstance(v, str) and v.startswith("#") and len(v) in (4, 7):
+            POINT_COLORS[k] = v
     xlsx_path = (cfg.get("export_xlsx") or "").strip() 
     excel_writer = None 
     _excel_sheets_written = 0 
@@ -2179,24 +2887,25 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                 for j in range(i+1, len(cats_sorted)): 
                     all_tokens.append(f"{cats_sorted[i]}\n{cats_sorted[j]}") 
             require_sig = (mode == "All significant") 
-            bracket_layout, required_ymax = compute_brackets_from_selection( 
+            bracket_layout, required_ymax, _skipped = compute_brackets_from_selection( 
                 categories_plot, pairwise_results, alpha, x, bar_tops, 
-                base_gap, stack_step, line_h, all_tokens, require_sig, sig_marker_mode, collision_k, top_margin_factor 
+                base_gap, stack_step, line_h, all_tokens, require_sig, sig_marker_mode, collision_k, top_margin_factor, 
+                data_dict=data_plot 
             ) 
         elif mode == "Custom…": 
-            bracket_layout, required_ymax = compute_brackets_from_selection( 
+            bracket_layout, required_ymax, _skipped = compute_brackets_from_selection( 
                 categories_plot, pairwise_results, alpha, x, bar_tops, 
-                base_gap, stack_step, line_h, selected_tokens, not include_nonsig_flag, sig_marker_mode, collision_k, top_margin_factor 
+                base_gap, stack_step, line_h, selected_tokens, not include_nonsig_flag, sig_marker_mode, collision_k, top_margin_factor, 
+                data_dict=data_plot 
             ) 
         else: 
-            bracket_layout, required_ymax = compute_brackets_default_only( 
+            bracket_layout, required_ymax, _skipped = compute_brackets_default_only( 
                 categories_plot, pairwise_results, alpha, x, bar_tops, 
                 base_gap, stack_step, line_h, default_ref, sig_marker_mode, collision_k, top_margin_factor 
             ) 
     else: 
         bracket_layout, required_ymax = [], max(bar_tops) * 1.05 if len(bar_tops) else 1.0 
-    if len(bracket_layout) > 20: 
-        bracket_layout = bracket_layout[:20] 
+    # (removed silent bracket_layout[:20] truncation; significance_selector keeps every bracket)
     if not only_plot and cfg["analysis"] == "t_one_sample" and single_annos: 
         if default_ref in categories_plot: 
             required_ymax = max(required_ymax, bar_tops[categories_plot.index(default_ref)] + base_gap + line_h) 
@@ -2207,24 +2916,37 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     if tallest > 4 * step: 
         step = max(1, int(_nice_number(tallest / 4.0 * 1.01))) 
     labeled_max = 4 * step 
+    ptype = (cfg.get("plot_type") or "Bar + scatter").strip() 
     if y_min_user is not None and y_max_user is not None: 
         y_min = y_min_user 
         y_max = y_max_user 
     else: 
         y_min = 0.0 
         tallest_bar = float(np.nanmax(bar_tops)) if len(bar_tops) else 1.0 
-        y_max = tallest_bar * 1.2 
-        y_max = max(y_max, required_ymax) 
-    plt.rcParams.update({"figure.dpi":160, "axes.spines.top":False, "axes.spines.right":False, "axes.linewidth":1.0}) 
-    height_in = max(3.6, 3.4 + 0.28 * (0 if only_plot else max(0, min(len(bracket_layout), 20)))) 
-    width_in = max(3.2, 1.2 + 0.37 * len(categories_plot)) 
-    ptype = (cfg.get("plot_type") or "Bar + scatter").strip() 
-    cross_graph = (cfg.get('cross_graph_brackets','False').lower() == 'False') 
+        # When significance brackets exist, expand y_max to accommodate them.
+        # Otherwise keep headroom minimal (5%) so there is no large empty band at the top.
+        if bracket_layout:
+            _bracket_top = max(b["y"] for b in bracket_layout) + line_h * 3.0
+            y_max = max(tallest_bar * 1.1, required_ymax, _bracket_top)
+        else:
+            y_max = tallest_bar * 1.05
+    legend_plot_types = {
+        "Mean ± CI", "Line ± CI", "Area (quartiles stacked)",
+        "Lines (series)", "Areas (series)", "Regression (series)",
+        "Exponential regression (series)", "Regression (global)",
+        "Exponential regression (global)"
+    }
+    plt.rcParams.update({"figure.dpi":160, "axes.spines.top":False, "axes.spines.right":False, "axes.linewidth":1.0})
+    height_in = max(3.5, 3.2 + 0.28 * (0 if only_plot else max(0, min(len(bracket_layout), 20)))) 
+    base_w = max(3.5, 1.4 + 0.38 * len(categories_plot))
+    width_in = (base_w + 1.2) if ptype in legend_plot_types else base_w 
+    cross_graph = (cfg.get("cross_graph_brackets","False").lower() == "true") 
     if cross_graph: 
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(width_in*2, height_in)) 
-        draw_cross_graph_bracket(fig, ax1, ax2, 0, 0, y_max*0.9, 'p<0.05') 
+        draw_cross_graph_bracket(fig, ax1, ax2, 0, 0, y_max*0.9, "p<0.05") 
+    else: 
+        fig, ax = plt.subplots(figsize=(width_in, height_in)) 
     plt.ion() 
-    fig, ax = plt.subplots(figsize=(width_in, height_in)) 
     def on_scroll(event): 
         if event.inaxes != ax: 
             return 
@@ -2242,8 +2964,12 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
             scale_factor = 1 
         new_range = range_y * scale_factor 
         center = event.ydata if event.ydata is not None else (y_min_c + y_max_c) / 2 
-        new_ymin = center - new_range / 2 
-        new_ymax = center + new_range / 2 
+        if ptype == "Bar + scatter" and abs(float(y_min or 0.0)) < 1e-12: 
+            new_ymin = 0.0 
+            new_ymax = max(1e-9, y_max_c * scale_factor) 
+        else: 
+            new_ymin = center - new_range / 2 
+            new_ymax = center + new_range / 2 
         ax.set_ylim(new_ymin, new_ymax) 
         ax.figure.canvas.draw_idle() 
     fig.canvas.mpl_connect('scroll_event', on_scroll) 
@@ -2254,10 +2980,18 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     x_vec = None 
     if ptype in {"Lines (series)","Areas (series)","Regression (series)","Exponential regression (series)","Regression (global)","Exponential regression (global)"}: 
         x_vec = build_group_x(categories_plot, df_plot, x_col if x_col else None) 
-        if ptype in {"Lines (series)","Areas (series)","Regression (series)"}: 
+        if ptype in {"Lines (series)","Areas (series)","Regression (series)","Exponential regression (series)"}: 
             series_means = build_series_means(categories_plot, df_plot, series_factor if series_factor else None) 
-            series_levels_list = list(series_means.keys()) 
-            series_colors = ensure_colors_for_keys(series_levels_list, {}) 
+            series_sems = build_series_sems(categories_plot, df_plot, series_factor if series_factor else None)
+            series_levels_list = list(series_means.keys())
+            saved_series_colors = {}
+            try:
+                saved_series_colors = json.loads(cfg.get("series_colors_json", "{}")) or {}
+            except Exception:
+                saved_series_colors = {}
+            base_series_colors = {k: v for k, v in colors_cat.items() if k in series_levels_list}
+            base_series_colors.update({k: v for k, v in saved_series_colors.items() if k in series_levels_list})
+            series_colors = ensure_colors_for_keys(series_levels_list, base_series_colors)
     if ptype == "Strip": 
         plot_strip(ax, categories_plot, data_plot, colors_cat) 
     elif ptype == "Mean ± CI": 
@@ -2281,7 +3015,15 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     elif ptype == "Area (quartiles stacked)": 
         plot_area_quartiles(ax, categories_plot, data_plot) 
     elif ptype == "Lines (series)": 
-        plot_multi_lines(ax, x_vec, categories_plot, series_means, series_colors) 
+        plot_multi_lines(
+            ax, x_vec, categories_plot, series_means, series_colors,
+            series_sems=series_sems,
+            point_colors=POINT_COLORS,
+            error_colors=ERROR_COLORS,
+            x_axis_label=cfg.get("x_label", ""),
+            xtick_fontsize=_xtk_fs,
+            ytick_fontsize=_ytk_fs
+        ) 
     elif ptype == "Areas (series)": 
         plot_multi_areas(ax, x_vec, categories_plot, series_means, series_colors) 
     elif ptype == "Regression (series)": 
@@ -2298,8 +3040,9 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
             df_plot, 
             series_factor if series_factor else None 
         ) 
-        series_levels_list = list(series_means.keys()) 
-        series_colors = ensure_colors_for_keys(series_levels_list, {}) 
+        series_levels_list = list(series_means.keys())
+        if not series_colors:
+            series_colors = ensure_colors_for_keys(series_levels_list, {})
         run_and_plot_exponential_regressions_series( 
             ax, 
             x_vec, 
@@ -2327,20 +3070,25 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                    edgecolor=EDGE_COLORS.get(cat, "#444444"),
                    linewidth=0,
                    hatch=clean_hatch(HATCHES.get(cat, "")), alpha=0.80, zorder=1) 
-        ax.errorbar(x, means, yerr=sems, fmt="None", ecolor="gray", elinewidth=1.5, capsize=6, capthick=1.5, zorder=2) 
+        for _i, _cat in enumerate(categories_plot):
+            ax.errorbar(x[_i], means[_i], yerr=sems[_i], fmt="None",
+                        ecolor=ERROR_COLORS.get(_cat, "gray"),
+                        elinewidth=1.5, capsize=6, capthick=1.5, zorder=2)
         rng = np.random.default_rng(42) 
         for i, cat in enumerate(categories_plot): 
             yvals = np.array(data_plot[cat], dtype=float) 
             jitter = rng.normal(0, 0.04, size=len(yvals)) 
+            pc = POINT_COLORS.get(cat, colors_cat.get(cat, "#999999"))
             ax.scatter(np.full_like(yvals, x[i], dtype=float) + jitter, yvals, 
-                       s=28, color=colors_cat.get(cat,"#999999"), 
-                       edgecolor="#444444", linewidths=0.6, alpha=1.0, zorder=3) 
+                       s=28, color=pc, 
+                       edgecolor=pc, linewidths=0.6, alpha=1.0, zorder=3) 
         ax.set_xticks(x) 
         ax.set_xticklabels(categories_plot, rotation=45, ha="right", fontsize=8) 
+        _set_hardcoded_bar_gap(ax, x, bar_width)
     if ptype == "Pie chart": 
         ax.set_ylabel("") 
     else: 
-        ax.set_ylabel(y_axis_label, fontsize=_yls_fs) 
+        ax.set_ylabel(y_axis_label, fontsize=_yls_fs, labelpad=_ylabel_pad) 
     if not ptype.startswith("Regression") and ptype != "Pie chart": 
         ax.set_ylim(y_min, y_max) 
     tick_val = cfg.get("tick", "auto") 
@@ -2353,22 +3101,69 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                 step = float(s) 
             except Exception: 
                 step = None 
+        # AUTO: pick a "nice" step so ticks land on round numbers
         if step is None or not np.isfinite(step) or step <= 0: 
-            ticks = np.linspace(y_min, y_max, 5) 
-            return np.asarray(ticks, dtype=float), None 
+            rng = float(y_max - y_min) 
+            if not np.isfinite(rng) or rng <= 0: 
+                return np.asarray([y_min, y_max], dtype=float), None 
+            target_ticks = 6 
+            raw_step = rng / target_ticks 
+            exp = math.floor(math.log10(raw_step)) 
+            base = raw_step / (10 ** exp) 
+            nice_mult = 10 
+            for nice in (1, 2, 2.5, 5, 10): 
+                if base <= nice: 
+                    nice_mult = nice 
+                    break 
+            step = nice_mult * (10 ** exp) 
         k = math.floor((y_min + 1e-12) / step) 
         start = k * step 
         n_max = int(math.ceil((y_max - start) / step)) + 1 
         ticks = start + step * np.arange(n_max) 
         eps = step * 1e-6 
         ticks = ticks[(ticks >= y_min - eps) & (ticks <= y_max + eps)] 
-        ticks = np.round(ticks, 6) 
-        decimals = 0 if abs(step - round(step)) < 1e-9 else 1 
+        ticks = np.round(ticks, 10) 
+        if abs(step - round(step)) < 1e-9: 
+            decimals = 0 
+        else: 
+            decimals = max(0, -int(math.floor(math.log10(step)))) 
         return ticks, decimals 
     if ptype != "Pie chart": 
-        ticks, decimals = _rebuild_y_ticks(y_min, y_max, tick_val, step) 
+        # Build y-ticks against the DATA range only, so the axis/ticks stop
+        # near the tallest bar. y_max may be larger (to leave room for the
+        # significance brackets above), but ticks and the spine will not
+        # extend into that bracket space.
+        if y_min_user is not None and y_max_user is not None:
+            _ytick_hi = y_max
+        else:
+            _tallest_bar_val = float(np.nanmax(bar_tops)) if len(bar_tops) else 1.0
+            _ytick_hi = _tallest_bar_val * 1.05
+        ticks, decimals = _rebuild_y_ticks(y_min, _ytick_hi, tick_val, step) 
+        if len(ticks) >= 2 and not ptype.startswith("Regression"): 
+            ax.set_ylim(y_min, y_max) 
         ax.set_yticks(ticks) 
+        try:
+            ax.spines["left"].set_bounds(float(ticks[0]), float(ticks[-1]))
+        except Exception:
+            pass
+        # Stash the mid-fraction of the visible spine so we can vertically
+        # center the y-label AFTER tight_layout (so its horizontal position
+        # is chosen automatically by matplotlib and never collides with the
+        # tick numbers, however wide they are).
+        try:
+            _sp_lo, _sp_hi = float(ticks[0]), float(ticks[-1])
+            _yrng = float(y_max - y_min)
+            _ylabel_mid_frac = (
+                ((_sp_lo + _sp_hi) / 2.0 - y_min) / _yrng if _yrng > 0 else 0.5
+            )
+        except Exception:
+            _ylabel_mid_frac = None
         ax.tick_params(axis="y", labelsize=_ytk_fs) 
+        ax.tick_params(axis="x", labelsize=_xtk_fs) 
+        try: 
+            ax.xaxis.label.set_fontsize(_xls_fs) 
+        except Exception: 
+            pass 
         if decimals is None: 
             formatter = ScalarFormatter(useMathText=True) 
             formatter.set_scientific(False) 
@@ -2376,15 +3171,60 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
             ax.yaxis.set_major_formatter(formatter) 
         else: 
             ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _ : f"{v:.{decimals}f}")) 
-    for spine in ["left", "bottom"]: 
-        ax.spines[spine].set_linewidth(1.0) 
+    def _parse_lw(val, default=1.0):
+        try:
+            if val is None:
+                return default
+            s = str(val).strip()
+            if not s:
+                return default
+            v = float(s)
+            return v if v > 0 else default
+        except Exception:
+            return default
+
+    _shared_lw = cfg.get("axis_linewidth") or cfg.get("axis_lw")
+    _raw_y = cfg.get("y_axis_linewidth") or cfg.get("y_axis_lw") or cfg.get("y_linewidth") or _shared_lw
+    _raw_x = cfg.get("x_axis_linewidth") or cfg.get("x_axis_lw") or cfg.get("x_linewidth") or _shared_lw
+    if _raw_y and not _raw_x:
+        _raw_x = _raw_y
+    elif _raw_x and not _raw_y:
+        _raw_y = _raw_x
+    _y_lw = _parse_lw(_raw_y, 2.0)
+    _x_lw = _parse_lw(_raw_x, 2.0)
+
+    ax._has_custom_linewidth = True
+    ax.spines["left"].set_linewidth(_y_lw)
+    ax.spines["bottom"].set_linewidth(_x_lw)
+    ax.tick_params(axis="y", which="major", width=_y_lw)
+    ax.tick_params(axis="x", which="major", width=_x_lw)
+    # If 0 is in the x-axis for continuous/line/series/regression plots,
+    # align 0 directly under the vertical y-axis spine
+    bar_types = {"Bar + scatter", "Boxplot", "Violin", "Strip", "Pie chart"}
+    if ptype not in bar_types and not ptype.startswith("Bar"):
+        xticks = ax.get_xticks()
+        has_zero = any(np.isclose(t, 0.0, atol=1e-6) for t in xticks)
+        if not has_zero and len(categories_plot) > 0:
+            fc = str(categories_plot[0]).strip().lower()
+            if fc == "0" or (fc.startswith("0") and (len(fc) == 1 or not fc[1].isdigit())):
+                has_zero = True
+        if has_zero:
+            min_x = min(xticks) if len(xticks) else 0.0
+            if min_x >= -1e-6:
+                ax.set_xlim(left=0.0)
     if ptype != "Pie chart": 
-        for b in bracket_layout: 
-            ax.plot( 
-                [b["x1"], b["x1"], b["x2"], b["x2"]], 
-                [b["y"], b["y"] + line_h, b["y"] + line_h, b["y"]], 
-                c="black", lw=1.2, clip_on=False, zorder=4 
-            ) 
+        _bstyle = (cfg.get("bracket_style") or "ticks").strip().lower()
+        try:
+            _blw = float(cfg.get("bracket_lw") or 1.2)
+        except Exception:
+            _blw = 1.2
+        # Nested arrangement: brackets are pre-sorted shortest->longest, so
+        # end ticks at a shared endpoint naturally align in one vertical line;
+        # the taller bracket's tick simply extends further. No x-stagger.
+        _b_sorted = sorted(bracket_layout, key=lambda d: d.get("y", 0.0))
+        for b in _b_sorted: 
+            _bxs, _bys = _bracket_xy(b["x1"], b["x2"], b["y"], line_h, _bstyle, bar_tops=bar_tops, base_gap=base_gap)
+            ax.plot(_bxs, _bys, c="black", lw=_blw, clip_on=False, zorder=4) 
             ax.text( 
                 (b["x1"] + b["x2"]) / 2, b["y"] + line_h, b["text"], 
                 ha="center", va="bottom", fontsize=_sig_fs, color="black", clip_on=False, zorder=4 
@@ -2397,19 +3237,33 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                     x[xi], y_top + line_h, format_sig_marker(r["p_adj"], sig_marker_mode), 
                     ha="center", va="bottom", fontsize=_sig_fs, color="black", clip_on=False, zorder=4 
                 ) 
-    if (cfg.get("plot_type") or "").strip() in { 
-        "Mean ± CI","Line ± CI","Area (quartiles stacked)", 
-        "Lines (series)","Areas (series)","Regression (series)","Regression (global)" 
-    }: 
-        ax.legend(loc="best", fontsize=9) 
+    if ptype in legend_plot_types:
+        handles, labels = ax.get_legend_handles_labels()
+        unique = {}
+        for handle, label in zip(handles, labels):
+            if label and not label.startswith("_") and label not in unique:
+                unique[label] = handle
+        if unique:
+            ax.legend(list(unique.values()), list(unique.keys()), frameon=False,
+                      loc="center left", bbox_to_anchor=(1.02, 0.5),
+                      fontsize=9, handletextpad=0.5, borderaxespad=0.0)
     ax.set_title("", fontsize=10, pad=10) 
-    plt.tight_layout() 
+    fig.tight_layout(pad=0.5)
+    # Center y-axis label vertically on the visible spine when significance brackets expand y_max
+    if ptype != "Pie chart":
+        if bracket_layout and _ylabel_mid_frac is not None:
+            try:
+                fig.canvas.draw()
+                pos = ax.yaxis.label.get_position()
+                ax.yaxis.label.set_position((pos[0], _ylabel_mid_frac))
+            except Exception:
+                pass
     if cfg["save_fig"]: 
         ext = os.path.splitext(cfg["save_fig"])[1].lower() 
         if ext in {".tif", ".tiff"}: 
-            fig.savefig(cfg["save_fig"], dpi=300, format="tiff", bbox_inches="tight") 
+            fig.savefig(cfg["save_fig"], dpi=300, format="tiff", bbox_inches="tight", pad_inches=0.04) 
         else: 
-            fig.savefig(cfg["save_fig"], dpi=300, bbox_inches="tight") 
+            fig.savefig(cfg["save_fig"], dpi=300, bbox_inches="tight", pad_inches=0.04) 
         print(f"\nSaved figure to: {cfg['save_fig']}") 
     plt.show(block=True) 
     if cfg["show_hists"].lower() == "true": 
@@ -2459,6 +3313,160 @@ def _sse_fmt(v):
         return f"{f:g}"
     except Exception:
         return str(v)
+
+
+def _prepare_tidy_series_data(raw_df):
+    """Recognize a long/tidy time-course table and normalize it for series plots.
+
+    Expected shape: one row per measurement, with columns for time, condition,
+    measurement, and optionally replicate/subject metadata.
+    """
+    import re
+
+    if raw_df is None or raw_df.empty or len(raw_df.columns) < 3:
+        return None
+    df = raw_df.copy()
+    df.columns = [str(c).strip() for c in df.columns]
+    if len(set(df.columns)) != len(df.columns):
+        return None
+
+    def name_score(name, patterns):
+        low = name.lower().replace("_", " ").replace("-", " ")
+        return max((score for pattern, score in patterns if re.search(pattern, low)), default=0)
+
+    time_patterns = [
+        (r'\btime\b|time\s*point|elapsed', 6),
+        (r'\bhours?\b|\bhrs?\b|\bday\b|\bdays\b|\bweek\b|\bweeks\b', 4),
+    ]
+    condition_patterns = [
+        (r'\bcondition\b|\btreatment\b|\bgroup\b', 6),
+        (r'\bcompound\b|\bdose\b|\barm\b|\bcohort\b|\bcell\s*line\b', 4),
+    ]
+    metric_patterns = [
+        (r'\bsignal\b|\bmeasurement\b|\bresponse\b|\bvalue\b|\bmeasure\b', 6),
+        (r'\bintensity\b|\bfluorescence\b|\babsorbance\b|\bexpression\b|\bratio\b|\bnormalized\b|\bpla\b|\bod\b', 4),
+    ]
+    id_pattern = re.compile(r'\breplicate\b|\brep\b|\bsubject\b|\bsample\s*id\b|\brecord\s*id\b|\bindex\b|\bserial\b', re.I)
+
+    parsed_numeric = {}
+    for col in df.columns:
+        raw = df[col]
+        numeric = pd.to_numeric(raw, errors="coerce")
+        if numeric.notna().sum() >= max(2, int(0.75 * raw.notna().sum())):
+            parsed_numeric[col] = numeric
+            continue
+        # Also accept readable time values such as "0h", "24 h", or "Day 2".
+        if name_score(col, time_patterns):
+            extracted = raw.astype(str).str.extract(r'([-+]?\d+(?:[.,]\d+)?)', expand=False)
+            extracted = pd.to_numeric(extracted.str.replace(',', '.', regex=False), errors="coerce")
+            if extracted.notna().sum() >= max(2, int(0.75 * raw.notna().sum())):
+                parsed_numeric[col] = extracted
+
+    time_candidates = []
+    for col in df.columns:
+        vals = parsed_numeric.get(col)
+        if vals is None or name_score(col, time_patterns) == 0:
+            continue
+        unique_n = vals.dropna().nunique()
+        if unique_n >= 2:
+            time_candidates.append((name_score(col, time_patterns), unique_n, col))
+    if not time_candidates:
+        return None
+    time_col = max(time_candidates, key=lambda item: (item[0], item[1]))[2]
+    time_values = parsed_numeric[time_col]
+
+    condition_candidates = []
+    for col in df.columns:
+        if col == time_col or id_pattern.search(col):
+            continue
+        values = df[col].dropna()
+        if values.nunique() < 2 or pd.api.types.is_numeric_dtype(values):
+            continue
+        score = name_score(col, condition_patterns)
+        if score:
+            condition_candidates.append((score, values.nunique(), col))
+    if not condition_candidates:
+        # Fall back to a categorical column with repeated levels, excluding
+        # obvious sample/replicate identifiers.
+        for col in df.columns:
+            if col == time_col or id_pattern.search(col):
+                continue
+            values = df[col].dropna()
+            if values.nunique() >= 2 and not pd.api.types.is_numeric_dtype(values):
+                condition_candidates.append((0, values.nunique(), col))
+    if not condition_candidates:
+        return None
+    condition_col = max(condition_candidates, key=lambda item: (item[0], -item[1], item[2]))[2]
+
+    metric_candidates = []
+    for col, vals in parsed_numeric.items():
+        if col == time_col or id_pattern.search(col):
+            continue
+        valid = vals.dropna()
+        if len(valid) < 2 or valid.nunique() < 2:
+            continue
+        metric_candidates.append((name_score(col, metric_patterns), len(valid), col))
+    if not metric_candidates:
+        return None
+    metric_col = max(metric_candidates, key=lambda item: (item[0], item[1]))[2]
+
+    # Require multiple times and conditions, plus enough usable measurements
+    # to avoid mistaking an ordinary two-column group/value table for a series.
+    usable = df[time_col].notna() & df[condition_col].notna() & parsed_numeric[metric_col].notna()
+    if usable.sum() < 4 or time_values[usable].nunique() < 2 or df.loc[usable, condition_col].nunique() < 2:
+        return None
+
+    time_name = time_col.lower()
+    if re.search(r'(?:^|[ _])h(?:$|[ _])|hour|(?:^|[ _])hr(?:$|[ _])', time_name):
+        unit = "h"
+        x_label = "Time (h)"
+    elif re.search(r'day', time_name):
+        unit = "d"
+        x_label = "Time (days)"
+    elif re.search(r'week', time_name):
+        unit = "w"
+        x_label = "Time (weeks)"
+    else:
+        unit = ""
+        x_label = time_col.replace("_", " ")
+
+    # Use readable, stable labels on the x axis while retaining the actual
+    # numeric x positions for correctly spaced time points.
+    labels_by_value = {}
+    for idx in df.index[usable]:
+        number = float(time_values.loc[idx])
+        source_text = str(df.at[idx, time_col]).strip()
+        if re.search(r'\d\s*(?:h|hr|hrs|hour|hours)\b', source_text, re.I):
+            label = re.sub(r'\s+', '', source_text)
+        elif re.search(r'\d\s*(?:d|day|days)\b', source_text, re.I):
+            label = re.sub(r'\s+', '', source_text)
+        else:
+            n_text = str(int(number)) if number.is_integer() else f"{number:g}"
+            label = f"{n_text}{unit}" if unit else n_text
+        labels_by_value[number] = label
+
+    ordered_times = sorted(labels_by_value)
+    label_for_value = {value: labels_by_value[value] for value in ordered_times}
+    normalized = df.loc[usable].copy()
+    normalized["group"] = time_values.loc[usable].map(label_for_value).astype(str)
+    normalized["value"] = parsed_numeric[metric_col].loc[usable].astype(float)
+    normalized["__series_time_numeric"] = time_values.loc[usable].astype(float)
+    normalized[condition_col] = normalized[condition_col].astype(str)
+    groups = {}
+    for value in ordered_times:
+        label = label_for_value[value]
+        vals = normalized.loc[normalized["group"] == label, "value"].astype(float).tolist()
+        if vals:
+            groups[label] = vals
+    if len(groups) < 2:
+        return None
+    return groups, normalized, {
+        "time_col": time_col,
+        "x_col": "__series_time_numeric",
+        "series_col": condition_col,
+        "metric_col": metric_col,
+        "x_label": x_label,
+    }
 
 
 class SpreadsheetFrame(ttk.Frame):
@@ -3018,6 +4026,22 @@ class SpreadsheetFrame(ttk.Frame):
 
     def collect(self):
         names = [h.get().strip() or f"Group {i+1}" for i, h in enumerate(self._headers)]
+        # Preserve the complete table first. If it looks like tidy time-course
+        # data, map it as one measurement per row rather than flattening every
+        # numeric column into unrelated groups.
+        raw_rows = []
+        for r in range(len(self._cells)):
+            raw_rows.append({
+                names[c]: (self._cells[r][c].get().strip() or None)
+                for c in range(len(names))
+            })
+        raw_df = pd.DataFrame(raw_rows, columns=names).dropna(how="all")
+        prepared = _prepare_tidy_series_data(raw_df)
+        if prepared is not None:
+            dd, _series_df, _mapping = prepared
+            # Return the original tidy rows so the apply callback can both
+            # detect the layout and retain the selected source-column mapping.
+            return dd, raw_df, list(dd)
         seen, uniq = {}, []
         for n in names:
             if n in seen:
@@ -3083,6 +4107,18 @@ def open_config_gui():
 
     # ---- Apply Light Dust Blue theme (NEW) ----
     apply_light_dust_blue_theme(root)
+
+    # Prevent mouse-wheel from silently changing Combobox / Spinbox selections
+    # while the user scrolls the surrounding form. This was causing seemingly
+    # unrelated fields (e.g. plot type) to change when the user interacted
+    # with something else on the page.
+    def _swallow_wheel(event):
+        return "break"
+    for _cls in ("TCombobox", "TSpinbox"):
+        root.bind_class(_cls, "<MouseWheel>", _swallow_wheel)
+        root.bind_class(_cls, "<Button-4>", _swallow_wheel)
+        root.bind_class(_cls, "<Button-5>", _swallow_wheel)
+        root.bind_class(_cls, "<Shift-MouseWheel>", _swallow_wheel)
 
     root.title("Analysis Setup") 
     root.geometry("1600x900") # Larger main window 
@@ -3218,7 +4254,19 @@ def open_config_gui():
         # --- Logo dropdown menu (sole entry point for toolbar actions) ---
         logo_menu = tk.Menu(bar, tearoff=0)
 
-        logo_menu.add_command(label="Canvas", command=lambda: InteractivePlane(root))
+        def _open_canvas():
+            plane = InteractivePlane(root)
+            try:
+                install_geogebra(plane)
+            except Exception as e:
+                import traceback; traceback.print_exc()
+                try:
+                    from tkinter import messagebox
+                    messagebox.showerror("Canvas", f"GeoGebra tools failed to load:\n{e}")
+                except Exception:
+                    pass
+            return plane
+        logo_menu.add_command(label="Canvas", command=_open_canvas)
         logo_menu.add_command(label="Calculator", command=lambda: launch_calculator(master=None))
         logo_menu.add_command(label="Power analysis…", command=_open_power_analysis)
         logo_menu.add_command(label="Multiple regression", command=open_multiple_regression)
@@ -3275,18 +4323,27 @@ def open_config_gui():
     y_min_var = tk.StringVar(value="") 
     y_max_var = tk.StringVar(value="") 
     current_colors: Dict[str, str] = {} 
+    current_series_colors: Dict[str, str] = {}  # per-condition line/area/regression color
     current_hatches: Dict[str, str] = {}        # per-group infill pattern
     current_hatch_colors: Dict[str, str] = {}   # per-group pattern (edge) color
+    current_error_colors: Dict[str, str] = {}   # per-group error bar color
+    current_point_colors: Dict[str, str] = {}   # per-group point/marker color
     selected_groups: Dict[str, tk.BooleanVar] = {} 
     factor_a_var = tk.StringVar(value="") 
     factor_b_var = tk.StringVar(value="") 
     series_factor_var = tk.StringVar(value="") 
     x_col_var = tk.StringVar(value="") 
+    x_label_var = tk.StringVar(value="") 
     sig_marker_mode = tk.StringVar(value="p-value") 
     # NEW: font-size controls
     y_label_fontsize_var = tk.StringVar(value="15")
     y_tick_fontsize_var  = tk.StringVar(value="10")
+    y_label_pad_var      = tk.StringVar(value="8")
+    x_label_fontsize_var = tk.StringVar(value="12")
+    x_tick_fontsize_var  = tk.StringVar(value="8")
     sig_fontsize_var     = tk.StringVar(value="10")
+    y_axis_linewidth_var = tk.StringVar(value="2.0")
+    x_axis_linewidth_var = tk.StringVar(value="2.0")
     adv_show = tk.BooleanVar(value=False) 
     base_gap_factor_var = tk.StringVar(value="0.08") 
     stack_step_factor_var = tk.StringVar(value="0.15") 
@@ -3297,6 +4354,8 @@ def open_config_gui():
     hist_bins = tk.StringVar(value="auto") 
     hist_max = tk.StringVar(value="30") 
     bracket_mode = tk.StringVar(value="Default ref only") 
+    bracket_style = tk.StringVar(value="ticks")
+    bracket_lw = tk.StringVar(value="1.2")
     selected_pairs_var= tk.StringVar(value="") 
     include_nonsig = tk.BooleanVar(value=False) 
     plot_type = tk.StringVar(value="Bar + scatter") 
@@ -3357,7 +4416,17 @@ def open_config_gui():
 
     def _apply_from_sheet(dd, df, cats):
         nonlocal data_dict, df_data, categories
-        data_dict, df_data = dd, df
+        prepared = _prepare_tidy_series_data(df)
+        if prepared is not None:
+            data_dict, df_data, mapping = prepared
+            # A detected time × condition table is ready for the demo-style
+            # chart immediately, without making the user guess the mappings.
+            series_factor_var.set(mapping["series_col"])
+            x_col_var.set(mapping["x_col"])
+            x_label_var.set(mapping["x_label"])
+            plot_type.set("Lines (series)")
+        else:
+            data_dict, df_data = dd, df
         categories = list(data_dict.keys())
         csv_path.set("<from spreadsheet>")
         refresh_groups()
@@ -3437,7 +4506,7 @@ def open_config_gui():
     ttk.Button(top_run, text="▶  Run analysis", command=lambda: _run_holder["cb"]()).pack(side="left", padx=4, pady=2)
     r += 1
 
-    # ---- Analysis -------------------------------------------------------
+    # ---- Analysis (statistics only) ------------------------------------
     sec_analysis = _section("Analysis")
     ttk.Label(sec_analysis, text="Primary:").grid(row=0, column=0, sticky="w")
     analysis_cb = ttk.Combobox(
@@ -3473,15 +4542,8 @@ def open_config_gui():
     ttk.Entry(sec_analysis, textvariable=ci_level, width=10).grid(row=3, column=1, sticky="w", padx=(4, 12), pady=2)
     ttk.Label(sec_analysis, text="One-sample μ:").grid(row=3, column=2, sticky="w")
     ttk.Entry(sec_analysis, textvariable=mu_var, width=10).grid(row=3, column=3, sticky="w", padx=(4, 0), pady=2)
-    # NEW: font size controls
-    ttk.Label(sec_analysis, text="Y label font size:").grid(row=4, column=0, sticky="w")
-    ttk.Entry(sec_analysis, textvariable=y_label_fontsize_var, width=10).grid(row=4, column=1, sticky="w", padx=(4, 12), pady=2)
-    ttk.Label(sec_analysis, text="Y tick font size:").grid(row=4, column=2, sticky="w")
-    ttk.Entry(sec_analysis, textvariable=y_tick_fontsize_var, width=10).grid(row=4, column=3, sticky="w", padx=(4, 0), pady=2)
-    ttk.Label(sec_analysis, text="p-value / asterisk font size:").grid(row=5, column=0, sticky="w")
-    ttk.Entry(sec_analysis, textvariable=sig_fontsize_var, width=10).grid(row=5, column=1, sticky="w", padx=(4, 12), pady=2)
 
-    # ---- Plot -----------------------------------------------------------
+    # ---- Plot (data mapping only) --------------------------------------
     sec_plot = _section("Plot")
     ttk.Label(sec_plot, text="Plot type:").grid(row=0, column=0, sticky="w")
     ttk.Combobox(
@@ -3511,13 +4573,56 @@ def open_config_gui():
     x_col_cb = ttk.Combobox(sec_plot, textvariable=x_col_var, values=[], width=24, state="readonly")
     x_col_cb.grid(row=1, column=3, sticky="we", padx=(4, 0), pady=2)
 
-    ttk.Label(sec_plot, text="Y min:").grid(row=2, column=0, sticky="w")
-    ttk.Entry(sec_plot, textvariable=y_min_var, width=10).grid(row=2, column=1, sticky="w", padx=(4, 12), pady=2)
-    ttk.Label(sec_plot, text="Y max:").grid(row=2, column=2, sticky="w")
-    ttk.Entry(sec_plot, textvariable=y_max_var, width=10).grid(row=2, column=3, sticky="w", padx=(4, 0), pady=2)
+    ttk.Label(sec_plot, text="X-axis label:").grid(row=2, column=0, sticky="w")
+    x_label_entry = ttk.Entry(sec_plot, textvariable=x_label_var, width=24)
+    x_label_entry.grid(row=2, column=1, sticky="we", padx=(4, 12), pady=2)
 
-    ttk.Label(sec_plot, text="Y tick step:").grid(row=3, column=0, sticky="w")
-    ttk.Entry(sec_plot, textvariable=tick, width=10).grid(row=3, column=1, sticky="w", padx=(4, 12), pady=2)
+    # ---- Appearance (axes + fonts) -------------------------------------
+    sec_appearance = _section("Appearance")
+    sec_appearance.grid_columnconfigure(0, weight=1, uniform="app")
+    sec_appearance.grid_columnconfigure(1, weight=1, uniform="app")
+    sec_appearance.grid_columnconfigure(2, weight=0)
+    sec_appearance.grid_columnconfigure(3, weight=0)
+    sec_appearance.grid_columnconfigure(4, weight=0)
+
+    # Two side-by-side sub-groups: Axes limits & lines | Font sizes
+    axis_box = ttk.LabelFrame(sec_appearance, text="Axes & Limits", padding=(8, 6))
+    axis_box.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=2)
+    axis_box.grid_columnconfigure(1, weight=1)
+    axis_box.grid_columnconfigure(3, weight=1)
+
+    ttk.Label(axis_box, text="Min:").grid(row=0, column=0, sticky="w")
+    ttk.Entry(axis_box, textvariable=y_min_var, width=8).grid(row=0, column=1, sticky="we", padx=(4, 10), pady=2)
+    ttk.Label(axis_box, text="Max:").grid(row=0, column=2, sticky="w")
+    ttk.Entry(axis_box, textvariable=y_max_var, width=8).grid(row=0, column=3, sticky="we", padx=(4, 0), pady=2)
+
+    ttk.Label(axis_box, text="Tick step:").grid(row=1, column=0, sticky="w")
+    ttk.Entry(axis_box, textvariable=tick, width=8).grid(row=1, column=1, sticky="we", padx=(4, 0), pady=2, columnspan=3)
+
+    ttk.Label(axis_box, text="Y line:").grid(row=2, column=0, sticky="w")
+    ttk.Entry(axis_box, textvariable=y_axis_linewidth_var, width=8).grid(row=2, column=1, sticky="we", padx=(4, 10), pady=2)
+    ttk.Label(axis_box, text="X line:").grid(row=2, column=2, sticky="w")
+    ttk.Entry(axis_box, textvariable=x_axis_linewidth_var, width=8).grid(row=2, column=3, sticky="we", padx=(4, 0), pady=2)
+
+    fonts_box = ttk.LabelFrame(sec_appearance, text="Font sizes", padding=(8, 6))
+    fonts_box.grid(row=0, column=1, sticky="nsew", padx=(6, 0), pady=2)
+    fonts_box.grid_columnconfigure(1, weight=1)
+    fonts_box.grid_columnconfigure(3, weight=1)
+
+    ttk.Label(fonts_box, text="Y label:").grid(row=0, column=0, sticky="w")
+    ttk.Entry(fonts_box, textvariable=y_label_fontsize_var, width=6).grid(row=0, column=1, sticky="we", padx=(4, 10), pady=2)
+    ttk.Label(fonts_box, text="Y tick:").grid(row=0, column=2, sticky="w")
+    ttk.Entry(fonts_box, textvariable=y_tick_fontsize_var, width=6).grid(row=0, column=3, sticky="we", padx=(4, 0), pady=2)
+
+    ttk.Label(fonts_box, text="X label:").grid(row=1, column=0, sticky="w")
+    ttk.Entry(fonts_box, textvariable=x_label_fontsize_var, width=6).grid(row=1, column=1, sticky="we", padx=(4, 10), pady=2)
+    ttk.Label(fonts_box, text="X tick:").grid(row=1, column=2, sticky="w")
+    ttk.Entry(fonts_box, textvariable=x_tick_fontsize_var, width=6).grid(row=1, column=3, sticky="we", padx=(4, 0), pady=2)
+
+    ttk.Label(fonts_box, text="Y pad:").grid(row=2, column=0, sticky="w")
+    ttk.Entry(fonts_box, textvariable=y_label_pad_var, width=6).grid(row=2, column=1, sticky="we", padx=(4, 10), pady=2)
+    ttk.Label(fonts_box, text="p / ∗:").grid(row=2, column=2, sticky="w")
+    ttk.Entry(fonts_box, textvariable=sig_fontsize_var, width=6).grid(row=2, column=3, sticky="we", padx=(4, 0), pady=2)
 
     # ---- References & factors ------------------------------------------
     sec_refs = _section("References & factors")
@@ -3551,6 +4656,15 @@ def open_config_gui():
         width=24, state="readonly"
     )
     bracket_mode_cb.grid(row=0, column=1, sticky="we", padx=(4, 0), pady=2)
+    ttk.Label(sec_brk, text="Bracket style:").grid(row=0, column=2, sticky="w", padx=(12, 0))
+    bracket_style_cb = ttk.Combobox(
+        sec_brk, textvariable=bracket_style,
+        values=["line", "ticks", "ticks_long"],
+        width=12, state="readonly"
+    )
+    bracket_style_cb.grid(row=0, column=3, sticky="we", padx=(4, 0), pady=2)
+    ttk.Label(sec_brk, text="Line width:").grid(row=0, column=4, sticky="w", padx=(12, 0))
+    ttk.Entry(sec_brk, textvariable=bracket_lw, width=6).grid(row=0, column=5, sticky="w", padx=(4, 0), pady=2)
 
     # Custom-pairs panel lives on its OWN row inside the section (no overlap).
     custom_pairs_frame = ttk.LabelFrame(sec_brk, text="Bracket pairs (Custom)", padding=(6, 4))
@@ -3671,6 +4785,11 @@ def open_config_gui():
         posthoc_cb['values'] = opts 
         if posthoc.get() not in opts: 
             posthoc.set(opts[0]) 
+    try:
+        analysis.trace_add("write", update_posthoc_options)
+    except Exception:
+        analysis.trace("w", update_posthoc_options)
+    update_posthoc_options()
     def on_bracket_mode_changed(*_): 
         mode = bracket_mode.get() 
         if mode == "Custom…": 
@@ -3686,131 +4805,233 @@ def open_config_gui():
         bracket_mode.set(prev_bracket_mode["value"]) 
         on_bracket_mode_changed() 
     done_btn.configure(command=on_done_custom) 
-    colors_frame = ttk.LabelFrame(main, text="Group colors", padding=(8,6)) 
-    colors_frame.grid(row=r, column=0, columnspan=5, sticky="we", pady=(6,0))
-    r += 1 
-    colors_rows = ttk.Frame(colors_frame) 
-    colors_rows.grid(row=0, column=0, sticky="we") 
-    colors_frame.grid_columnconfigure(0, weight=1) 
-    color_buttons: Dict[str, ttk.Button] = {} 
-    # NEW: hide deselected checkbox (affects plotting only) 
-    hide_deselected_plot = tk.BooleanVar(value=True) 
-    def pick_color_for(group: str): 
-        cur = current_colors.get(group, "") 
-        if not (isinstance(cur, str) and cur.startswith("#") and len(cur) in (4, 7)): 
-            cur = "#777777" 
-        _, hex_ = colorchooser.askcolor(color=cur, title=f"Choose color for {group}") 
-        if hex_: 
-            current_colors[group] = hex_.upper() 
-            btn = color_buttons.get(group) 
-            if btn is not None: 
-                btn.configure(text=f"{group}: {hex_.upper()}") 
+    # ---- Group colors (tabbed to save vertical space) ----
+    colors_frame = ttk.LabelFrame(main, text="Group colors", padding=(8, 6))
+    colors_frame.grid(row=r, column=0, columnspan=5, sticky="we", pady=(6, 0))
+    r += 1
+    colors_frame.grid_columnconfigure(0, weight=1)
+
+    colors_nb = ttk.Notebook(colors_frame)
+    colors_nb.grid(row=0, column=0, sticky="we")
+
+    # One frame per tab. Each frame gets its own rebuild fn.
+    tab_fill = ttk.Frame(colors_nb, padding=(6, 6))
+    tab_pattern = ttk.Frame(colors_nb, padding=(6, 6))
+    tab_error = ttk.Frame(colors_nb, padding=(6, 6))
+    tab_points = ttk.Frame(colors_nb, padding=(6, 6))
+    tab_series = ttk.Frame(colors_nb, padding=(6, 6))
+    colors_nb.add(tab_fill, text="Fill")
+    colors_nb.add(tab_pattern, text="Pattern")
+    colors_nb.add(tab_error, text="Error bar")
+    colors_nb.add(tab_points, text="Points")
+    colors_nb.add(tab_series, text="Series lines")
+
+    color_buttons: Dict[str, ttk.Button] = {}
+    series_color_buttons: Dict[str, ttk.Button] = {}
+    error_color_buttons: Dict[str, ttk.Button] = {}
+    point_color_buttons: Dict[str, ttk.Button] = {}
+
+    # NEW: hide deselected checkbox (affects plotting only)
+    hide_deselected_plot = tk.BooleanVar(value=True)
+
+    # -- Generic color picker helper --
+    def _pick_into(store: Dict[str, str], group: str, title: str,
+                   buttons: Dict[str, ttk.Button], label_prefix: str = ""):
+        cur = store.get(group, "")
+        if not (isinstance(cur, str) and cur.startswith("#") and len(cur) in (4, 7)):
+            cur = "#777777"
+        _, hex_ = colorchooser.askcolor(color=cur, title=f"{title} for {group}")
+        if hex_:
+            store[group] = hex_.upper()
+            btn = buttons.get(group)
+            if btn is not None:
+                btn.configure(text=f"{label_prefix}{hex_.upper()}")
+
+    def pick_color_for(group: str):
+        _pick_into(current_colors, group, "Choose fill color",
+                   color_buttons, label_prefix=f"{group}: ")
+
+    def pick_error_color_for(group: str):
+        _pick_into(current_error_colors, group, "Choose error bar color",
+                   error_color_buttons, label_prefix=f"{group}: ")
+
+    def pick_point_color_for(group: str):
+        _pick_into(current_point_colors, group, "Choose point color",
+                   point_color_buttons, label_prefix=f"{group}: ")
+
     def pick_hatch_color_for(group: str):
         cur = current_hatch_colors.get(group, "") or "#000000"
         _, hex_ = colorchooser.askcolor(color=cur, title=f"Choose pattern color for {group}")
         if hex_:
             current_hatch_colors[group] = hex_.upper()
             rebuild_color_rows()
+
     # Patterns offered to the user. Empty = solid (no infill pattern).
     PATTERN_CHOICES = ["(none)", "/", "//", "\\", "\\\\", "x", "xx", ".", "..",
                        "+", "++", "o", "O", "*", "|", "-"]
+
     def on_hatch_changed(group: str, value: str):
         current_hatches[group] = "" if value == "(none)" else value
-    def rebuild_color_rows(): 
-        for w in colors_rows.winfo_children(): 
-            w.destroy() 
-        color_buttons.clear() 
-        # Header row
-        ttk.Label(colors_rows, text="", width=2).grid(row=0, column=0)
-        ttk.Label(colors_rows, text="Group").grid(row=0, column=1, sticky="w", padx=(0,6))
-        ttk.Label(colors_rows, text="Color").grid(row=0, column=2, sticky="w", padx=(0,6))
-        ttk.Label(colors_rows, text="Pattern").grid(row=0, column=3, sticky="w", padx=(0,6))
-        ttk.Label(colors_rows, text="Pattern color").grid(row=0, column=4, sticky="w", padx=(0,6))
-        for i, g in enumerate(categories): 
+
+    def _clear_children(frame):
+        for w in frame.winfo_children():
+            w.destroy()
+
+    def _build_simple_color_tab(frame, store: Dict[str, str], buttons: Dict[str, ttk.Button],
+                                picker):
+        """One row per group: [checkbox] [label] [color button]. Single column layout."""
+        buttons.clear()
+        ttk.Label(frame, text="Group", width=18).grid(row=0, column=1, sticky="w")
+        ttk.Label(frame, text="Color").grid(row=0, column=2, sticky="w", padx=(0, 12))
+        for i, g in enumerate(categories):
+            if g not in selected_groups:
+                selected_groups[g] = tk.BooleanVar(value=True)
             row = i + 1
-            # checkbox for selection 
-            if g not in selected_groups: 
-                selected_groups[g] = tk.BooleanVar(value=True) 
-            chk = ttk.Checkbutton(colors_rows, variable=selected_groups[g], text="") 
-            chk.grid(row=row, column=0, sticky="w", padx=(0,6), pady=2) 
-            # label 
-            ttk.Label(colors_rows, text=g).grid(row=row, column=1, sticky="w", padx=(0,6), pady=2) 
-            # color button 
-            hex_color = current_colors.get(g, "") 
-            if not (isinstance(hex_color, str) and hex_color.startswith("#") and len(hex_color) in (4, 7)): 
-                hex_color = "" 
-            btn_text = f"{g}: {hex_color or '(auto)'}" 
-            btn = ttk.Button(colors_rows, text=btn_text, command=lambda gr=g: pick_color_for(gr)) 
-            btn.grid(row=row, column=2, sticky="w", padx=(0,6), pady=2) 
-            color_buttons[g] = btn 
-            # pattern (hatch) combobox
+            chk = ttk.Checkbutton(frame, variable=selected_groups[g], text="")
+            chk.grid(row=row, column=0, sticky="w", padx=(0, 4), pady=1)
+            ttk.Label(frame, text=g, width=18).grid(row=row, column=1,
+                                                    sticky="w", padx=(0, 6), pady=1)
+            hx = store.get(g, "")
+            if not (isinstance(hx, str) and hx.startswith("#") and len(hx) in (4, 7)):
+                hx = ""
+            btn = ttk.Button(frame, text=f"{g}: {hx or '(auto)'}",
+                             command=lambda gr=g: picker(gr), width=18)
+            btn.grid(row=row, column=2, sticky="w", padx=(0, 12), pady=1)
+            buttons[g] = btn
+
+    def _build_pattern_tab(frame):
+        _clear_children(frame)
+        ttk.Label(frame, text="Group", width=18).grid(row=0, column=1, sticky="w")
+        ttk.Label(frame, text="Pattern").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        ttk.Label(frame, text="Pattern color").grid(row=0, column=3, sticky="w")
+        for i, g in enumerate(categories):
+            row = i + 1
+            if g not in selected_groups:
+                selected_groups[g] = tk.BooleanVar(value=True)
+            ttk.Checkbutton(frame, variable=selected_groups[g], text="").grid(
+                row=row, column=0, sticky="w", padx=(0, 4), pady=1)
+            ttk.Label(frame, text=g, width=18).grid(row=row, column=1, sticky="w",
+                                                    padx=(0, 6), pady=1)
             cur_h = current_hatches.get(g, "")
             cur_h_label = cur_h if cur_h else "(none)"
             if cur_h_label not in PATTERN_CHOICES:
                 cur_h_label = "(none)"
             h_var = tk.StringVar(value=cur_h_label)
-            cb = ttk.Combobox(colors_rows, textvariable=h_var, values=PATTERN_CHOICES,
+            cb = ttk.Combobox(frame, textvariable=h_var, values=PATTERN_CHOICES,
                               state="readonly", width=8)
-            cb.grid(row=row, column=3, sticky="w", padx=(0,6), pady=2)
+            cb.grid(row=row, column=2, sticky="w", padx=(0, 6), pady=1)
             cb.bind("<<ComboboxSelected>>",
                     lambda _e, gr=g, var=h_var: on_hatch_changed(gr, var.get()))
-            # pattern color button
             hc = current_hatch_colors.get(g, "")
-            hc_text = f"{hc}" if hc else "(auto)"
-            ttk.Button(colors_rows, text=hc_text,
-                       command=lambda gr=g: pick_hatch_color_for(gr)
-                       ).grid(row=row, column=4, sticky="w", padx=(0,6), pady=2)
-    toolbar_frame = ttk.Frame(colors_frame) 
-    toolbar_frame.grid(row=1, column=0, sticky="we", pady=(6,0)) 
-    def clear_all_colors(): 
-        current_colors.clear() 
+            ttk.Button(frame, text=(hc or "(auto)"),
+                       command=lambda gr=g: pick_hatch_color_for(gr), width=12
+                       ).grid(row=row, column=3, sticky="w", padx=(0, 6), pady=1)
+
+    def pick_series_color_for(series: str):
+        cur = current_series_colors.get(series, "#777777")
+        _, hex_ = colorchooser.askcolor(color=cur, title=f"Choose line color for {series}")
+        if hex_:
+            current_series_colors[series] = hex_.upper()
+            btn = series_color_buttons.get(series)
+            if btn is not None:
+                btn.configure(text=hex_.upper())
+
+    def _build_series_color_tab():
+        _clear_children(tab_series)
+        series_color_buttons.clear()
+        ttk.Label(tab_series, text="Condition / series", width=24).grid(row=0, column=0, sticky="w")
+        ttk.Label(tab_series, text="Line color").grid(row=0, column=1, sticky="w")
+        factor = series_factor_var.get().strip()
+        levels = list(map(str, sorted(df_data[factor].dropna().astype(str).unique()))) if factor and factor in df_data.columns else []
+        if not levels:
+            ttk.Label(tab_series, text="Choose a Series factor in Plot settings to edit series colors.",
+                      foreground="#566275").grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
+            return
+        current_series_colors.update(ensure_colors_for_keys(levels, current_series_colors))
+        for i, name in enumerate(levels, start=1):
+            ttk.Label(tab_series, text=name, width=24).grid(row=i, column=0, sticky="w", pady=1)
+            color = current_series_colors.get(name, "#777777")
+            btn = ttk.Button(tab_series, text=color, width=16,
+                             command=lambda series=name: pick_series_color_for(series))
+            btn.grid(row=i, column=1, sticky="w", pady=1)
+            series_color_buttons[name] = btn
+
+    def rebuild_color_rows():
+        _clear_children(tab_fill)
+        _clear_children(tab_error)
+        _clear_children(tab_points)
+        _build_simple_color_tab(tab_fill, current_colors, color_buttons, pick_color_for)
+        _build_pattern_tab(tab_pattern)
+        _build_simple_color_tab(tab_error, current_error_colors, error_color_buttons,
+                                pick_error_color_for)
+        _build_simple_color_tab(tab_points, current_point_colors, point_color_buttons,
+                                pick_point_color_for)
+        _build_series_color_tab()
+
+    toolbar_frame = ttk.Frame(colors_frame)
+    toolbar_frame.grid(row=1, column=0, sticky="we", pady=(6, 0))
+
+    def clear_all_colors():
+        current_colors.clear()
         current_hatches.clear()
         current_hatch_colors.clear()
-        rebuild_color_rows() 
+        current_error_colors.clear()
+        current_point_colors.clear()
+        current_series_colors.clear()
+        rebuild_color_rows()
+
     def set_default_palette():
-        # Fill colors only; leave patterns as the user set them (default = none).
+        # Fill colors only; leave patterns/error/point colors as the user set them.
         auto = ensure_colors_for_keys(categories, {})
         current_colors.clear()
         current_colors.update(auto)
         rebuild_color_rows()
 
-    def select_all_groups(): 
-        for g in selected_groups: 
-            selected_groups[g].set(True) 
-        rebuild_color_rows() 
-    def select_only_significant(): 
-        prs = last_results.get("pairwise_results", []) or [] 
-        try: 
-            a = float(last_results.get("alpha", alpha.get())) 
-        except Exception: 
-            a = 0.05 
-        if not prs: 
-            messagebox.showinfo("Select only significant", "No pairwise results available from the last run.\nRun an analysis with post-hoc first.") 
-            return 
-        def pval_of(r): 
-            p = r.get("p_adj", r.get("p_raw")) 
-            try: 
-                return float(p) 
-            except Exception: 
-                return 1.0 
-        keep = set() 
-        for r in prs: # Always global (Option 2) 
-            if pval_of(r) <= a: 
-                if r.get("ref"): keep.add(str(r["ref"])) 
-                if r.get("group"): keep.add(str(r["group"])) 
-        if not keep: 
-            messagebox.showinfo("Select only significant", f"No significant groups found at α={a}.") 
-            return 
-        # Toggle selections 
-        for g in categories: 
-            if g not in selected_groups: 
-                selected_groups[g] = tk.BooleanVar(value=True) 
-            selected_groups[g].set(g in keep) 
-        rebuild_color_rows() 
-    ttk.Button(toolbar_frame, text="Fill with palette", command=set_default_palette).grid(row=0, column=0, padx=(0,6))
-    ttk.Checkbutton(toolbar_frame, text="Hide deselected groups in plots", variable=hide_deselected_plot).grid(row=0, column=2, padx=(12,0)) 
-    ttk.Button(toolbar_frame, text="Select all groups", command=select_all_groups).grid(row=0, column=4, padx=(12,0)) 
-    rebuild_color_rows() 
+    def select_all_groups():
+        for g in selected_groups:
+            selected_groups[g].set(True)
+        rebuild_color_rows()
+
+    def select_only_significant():
+        prs = last_results.get("pairwise_results", []) or []
+        try:
+            a = float(last_results.get("alpha", alpha.get()))
+        except Exception:
+            a = 0.05
+        if not prs:
+            messagebox.showinfo("Select only significant",
+                                "No pairwise results available from the last run.\nRun an analysis with post-hoc first.")
+            return
+        def pval_of(r):
+            p = r.get("p_adj", r.get("p_raw"))
+            try:
+                return float(p)
+            except Exception:
+                return 1.0
+        keep = set()
+        for r in prs:
+            if pval_of(r) <= a:
+                if r.get("ref"): keep.add(str(r["ref"]))
+                if r.get("group"): keep.add(str(r["group"]))
+        if not keep:
+            messagebox.showinfo("Select only significant", f"No significant groups found at α={a}.")
+            return
+        for g in categories:
+            if g not in selected_groups:
+                selected_groups[g] = tk.BooleanVar(value=True)
+            selected_groups[g].set(g in keep)
+        rebuild_color_rows()
+
+    for _c in range(4):
+        toolbar_frame.grid_columnconfigure(_c, weight=1, uniform="gc_btns")
+    ttk.Button(toolbar_frame, text="Fill with palette", command=set_default_palette).grid(row=0, column=0, padx=(0, 3), sticky="ew")
+    ttk.Button(toolbar_frame, text="Clear all", command=clear_all_colors).grid(row=0, column=1, padx=3, sticky="ew")
+    ttk.Checkbutton(toolbar_frame, text="Hide deselected groups in plots",
+                    variable=hide_deselected_plot).grid(row=0, column=2, padx=3, sticky="ew")
+    ttk.Button(toolbar_frame, text="Select all groups", command=select_all_groups).grid(row=0, column=3, padx=(3, 0), sticky="ew")
+   
+    rebuild_color_rows()
+    series_factor_cb.bind("<<ComboboxSelected>>", lambda _e: _build_series_color_tab())
 
     # -- Group ordering (rebuilt) --
     group_order_var = tk.StringVar(value="") 
@@ -3990,21 +5211,32 @@ def open_config_gui():
             "hist_bins": hist_bins.get().strip(), 
             "hist_max": hist_max.get().strip(), 
             "bracket_mode": bracket_mode.get().strip(), 
+            "bracket_style": bracket_style.get().strip(), 
+            "bracket_lw": bracket_lw.get().strip(), 
             "selected_pairs": selected_pairs_var.get().strip(), 
             "include_nonsig": "True" if include_nonsig.get() else "False", 
             "factor_a": factor_a_var.get().strip(), 
             "factor_b": factor_b_var.get().strip(), 
             "series_factor": series_factor_var.get().strip(), 
             "x_col": x_col_var.get().strip(), 
-            "colors_json": json.dumps(ensure_colors_for_keys(categories, current_colors)), 
+            "x_label": x_label_var.get().strip(), 
+            "colors_json": json.dumps(ensure_colors_for_keys(categories, current_colors)),
+            "series_colors_json": json.dumps(dict(current_series_colors)),
             "hatches_json": json.dumps(dict(current_hatches)),
             "hatch_colors_json": json.dumps(dict(current_hatch_colors)),
+            "error_colors_json": json.dumps(dict(current_error_colors)),
+            "point_colors_json": json.dumps(dict(current_point_colors)),
             "plot_type": plot_type.get().strip(), 
             "ci_level": ci_level.get().strip(), 
             "sig_marker_mode": sig_marker_mode.get().strip(), 
             "y_label_fontsize": y_label_fontsize_var.get().strip(), 
             "y_tick_fontsize":  y_tick_fontsize_var.get().strip(), 
+            "y_label_pad":      y_label_pad_var.get().strip(), 
+            "x_label_fontsize": x_label_fontsize_var.get().strip(), 
+            "x_tick_fontsize":  x_tick_fontsize_var.get().strip(), 
             "sig_fontsize":     sig_fontsize_var.get().strip(), 
+            "y_axis_linewidth": y_axis_linewidth_var.get().strip(), 
+            "x_axis_linewidth": x_axis_linewidth_var.get().strip(), 
             "y_min": y_min_var.get().strip(), 
             "y_max": y_max_var.get().strip(), 
             "group_order": group_order_var.get().strip(), # <— order comes from the mover 
@@ -4049,6 +5281,5 @@ def run_and_plot_exponential_regressions(ax, x_vec, categories, series_means, co
         xfit = np.linspace(np.nanmin(x[mask]), np.nanmax(x[mask]), 200) 
         yfit = a*np.exp(b*xfit) 
         col = colors.get(series,"#2F3B52") 
-        ax.plot(xfit, yfit, color=col, lw=2, label=f"{series} Exp R2={r2:.3f}") 
-    ax.legend(loc='best') 
+        ax.plot(xfit, yfit, color=col, lw=2, label=str(series)) 
     return ax
