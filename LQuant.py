@@ -1330,6 +1330,109 @@ PRISM_PALETTE = [
     "#B7950B",  # ochre
 ]
 
+# ---------------------------------------------------------------------------
+# GraphPad Prism colour schemes (named after Prism's built-in schemes; hex
+# values matched by eye, since GraphPad doesn't publish exact values).
+# The colour pickers only offer swatches from these schemes.
+# ---------------------------------------------------------------------------
+PRISM_SCHEMES: Dict[str, List[str]] = {
+    # Main scheme: the soft Prism look (bars are drawn 50% lighter, points full).
+    "Classic": [
+                # base hues
+                "#2E6FD8", "#E0393E", "#23A35A", "#8E44C9", "#F28C28", "#1BA8B8", "#C2185B", "#7A5C3E",
+                "#3A9AD9", "#F06A4D", "#7CB82F", "#5B5FC7", "#D4A017", "#A33E8F", "#2E8B7A", "#5D6D7E",
+                # lighter nuances
+                "#6D9AE4", "#E97478", "#65BF8C", "#B07CD9", "#F6AE68", "#5FC2CD", "#D45D8C", "#A28D78",
+                "#75B8E4", "#F49782", "#A3CD6D", "#8C8FD8", "#E1BC5D", "#BF78B1", "#6DAEA2", "#8E99A5",
+                # deeper nuances
+                "#2253A2", "#A82B2E", "#1A7A44", "#6A3397", "#B6691E", "#147E8A", "#921244", "#5C452E",
+                "#2C74A3", "#B4503A", "#5D8A23", "#444795", "#9F7811", "#7A2E6B", "#22685C", "#46525E"],
+    "Floral": ["#4A6FE3", "#8E5EC9", "#D6476B", "#3FA66B",
+               "#8BA2EE", "#B99BDD", "#E88FA5", "#86C9A0",
+               "#2C4AA8", "#5E3594", "#9E2346", "#21714A"],
+    "Colorblind Safe": ["#000000", "#E69F00", "#56B4E9", "#009E73",
+                        "#F0E442", "#0072B2", "#D55E00", "#CC79A7"],
+    "Waves": ["#0F2C5C", "#2F5D8C", "#7FA7C9", "#D9CDB2",
+              "#1B4965", "#5A6E7F", "#A8BFD3", "#F1E9D7"],
+    "Pearl": ["#1F3A68", "#F2C94C", "#3D2B1F", "#7A8FA6",
+              "#B8860B", "#E8DCC2", "#5C4033", "#C9B79C"],
+    "Pastels": ["#A6CEE3", "#FB9A99", "#B2DF8A", "#CAB2D6",
+                "#FDBF6F", "#FFFF99", "#8DD3C7", "#FCCDE5"],
+    "Earth Tones": ["#8C510A", "#BF812D", "#DFC27D", "#80CDC1",
+                    "#35978F", "#01665E", "#6B4226", "#A0522D"],
+    "Grayscale": ["#000000", "#404040", "#707070", "#999999",
+                  "#BFBFBF", "#D9D9D9"],
+}
+ACTIVE_SCHEME = {"name": "Classic"}
+
+
+def active_palette() -> List[str]:
+    return PRISM_SCHEMES.get(ACTIVE_SCHEME["name"]) or PRISM_SCHEMES["Classic"]
+
+
+def set_active_scheme(name: str) -> None:
+    if name in PRISM_SCHEMES:
+        ACTIVE_SCHEME["name"] = name
+        try:
+            import matplotlib as _mpl_s
+            _mpl_s.rcParams["axes.prop_cycle"] = _mpl_s.cycler(color=active_palette())
+        except Exception:
+            pass
+
+
+def choose_scheme_color(parent, current: Optional[str] = None,
+                        title: str = "Choose colour") -> Optional[str]:
+    """Prism-style swatch picker: pick a scheme, then click one of its colours.
+    Returns '#RRGGBB' or None if cancelled."""
+    result = {"hex": None}
+    top = tk.Toplevel(parent)
+    top.title(title)
+    top.resizable(False, False)
+    try:
+        top.transient(parent.winfo_toplevel())
+    except Exception:
+        pass
+    top.configure(bg="#FFFFFF", padx=12, pady=10)
+
+    head = tk.Frame(top, bg="#FFFFFF")
+    head.pack(fill="x")
+    tk.Label(head, text="Color scheme", bg="#FFFFFF", fg="#33354A").pack(side="left")
+    scheme_var = tk.StringVar(value=ACTIVE_SCHEME["name"])
+    cb = ttk.Combobox(head, textvariable=scheme_var, values=list(PRISM_SCHEMES),
+                      state="readonly", width=18)
+    cb.pack(side="left", padx=(8, 0))
+
+    grid = tk.Frame(top, bg="#FFFFFF")
+    grid.pack(pady=(10, 6))
+    cur = (current or "").upper()
+
+    def pick(hx):
+        result["hex"] = hx.upper()
+        top.destroy()
+
+    def draw(*_):
+        for w in grid.winfo_children():
+            w.destroy()
+        cols = 8
+        for i, hx in enumerate(PRISM_SCHEMES[scheme_var.get()]):
+            sel = hx.upper() == cur
+            sw = tk.Frame(grid, width=34, height=34, bg=hx, cursor="hand2",
+                          highlightthickness=3 if sel else 1,
+                          highlightbackground="#33354A" if sel else "#D0D0DA")
+            sw.grid(row=i // cols, column=i % cols, padx=3, pady=3)
+            sw.bind("<Button-1>", lambda _e, h=hx: pick(h))
+
+    cb.bind("<<ComboboxSelected>>", draw)
+    draw()
+    ttk.Button(top, text="Cancel", command=top.destroy).pack(anchor="e")
+    top.bind("<Escape>", lambda _e: top.destroy())
+    try:
+        top.grab_set()
+    except Exception:
+        pass
+    top.wait_window()
+    return result["hex"]
+
 
 def _mix(color, other, t):
     """Blend *color* toward *other* by t (0..1)."""
@@ -1520,7 +1623,7 @@ def _apply_graphpad_style():
         # Error bars
         "errorbar.capsize": 4,
         # Colour cycle (Prism-ish, colour-blind friendly)
-        "axes.prop_cycle": _mpl.cycler(color=PRISM_PALETTE),
+        "axes.prop_cycle": _mpl.cycler(color=PRISM_SCHEMES["Classic"]),
     })
 
 _apply_graphpad_style()
@@ -2672,7 +2775,8 @@ def tuple_to_hex(rgb) -> str:
     r, g, b = [int(255*x) for x in rgb[:3]] 
     return f"#{r:02X}{g:02X}{b:02X}" 
 def assign_colors(categories: List[str], base_colors: Dict[str, str]) -> Dict[str, str]: 
-    return {cat: base_colors.get(cat, PRISM_PALETTE[i % len(PRISM_PALETTE)]) for i, cat in enumerate(categories)} 
+    pal = active_palette()
+    return {cat: base_colors.get(cat, pal[i % len(pal)]) for i, cat in enumerate(categories)} 
 def ensure_colors_for_keys(keys: List[str], colors: Dict[str, str]) -> Dict[str, str]: 
     out = {k: v for k, v in (colors or {}).items() 
            if k in keys and isinstance(v, str) and v.startswith("#") and len(v) in (4,7)} 
@@ -3515,7 +3619,7 @@ def plot_area_quartiles(ax, categories, data):
             q2.append(float(np.percentile(arr, 50))) 
             q3.append(float(np.percentile(arr, 75))) 
     q1 = np.asarray(q1); q2 = np.asarray(q2); q3 = np.asarray(q3) 
-    layer_colors = ["#88C057", "#F28E2B", "#4E79A7"] 
+    layer_colors = (active_palette() * 3)[:3] 
     ax.fill_between(x, 0, q1, color=layer_colors[0], alpha=0.85, label="Q1 (25th)") 
     ax.fill_between(x, q1, q2, color=layer_colors[1], alpha=0.85, label="Median band") 
     ax.fill_between(x, q2, q3, color=layer_colors[2], alpha=0.85, label="Q3 band") 
@@ -3526,7 +3630,7 @@ def plot_multi_lines(ax, x_vec: np.ndarray, categories: List[str], series_means:
     # Distinct markers for each series (matching GraphPad Prism conventions)
     prism_markers = ["o", "s", "^", "v", "D", "p", "P", "*", "X", "h"]
     # Distinct default palette matching fluorescence / pharmacological standards
-    prism_palette = ["#0000FF", "#E60000", "#00A000", "#9400D3", "#FF7F00", "#00CED1", "#8B4513", "#FF1493"]
+    prism_palette = active_palette()
     
     x_positions = x_vec if (x_vec is not None and np.all(np.isfinite(x_vec))) else np.arange(len(categories))
     
@@ -3826,6 +3930,7 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     collision_k = _get_float(cfg["collision_k"], 0.75) 
     top_margin_factor= _get_float(cfg["top_margin_factor"], 0.12) 
     try: 
+        set_active_scheme(cfg.get("color_scheme", ACTIVE_SCHEME["name"]))
         colors_cat = json.loads(cfg.get("colors_json","{}")) 
         if not isinstance(colors_cat, dict): colors_cat = {} 
     except Exception: 
@@ -6664,7 +6769,7 @@ def open_config_gui():
         cur = store.get(group, "")
         if not (isinstance(cur, str) and cur.startswith("#") and len(cur) in (4, 7)):
             cur = "#777777"
-        _, hex_ = colorchooser.askcolor(color=cur, title=f"{title} for {group}")
+        hex_ = choose_scheme_color(colors_frame, cur, f"{title} for {group}")
         if hex_:
             store[group] = hex_.upper()
             btn = buttons.get(group)
@@ -6685,7 +6790,7 @@ def open_config_gui():
 
     def pick_hatch_color_for(group: str):
         cur = current_hatch_colors.get(group, "") or "#000000"
-        _, hex_ = colorchooser.askcolor(color=cur, title=f"Choose pattern color for {group}")
+        hex_ = choose_scheme_color(colors_frame, cur, f"Choose pattern color for {group}")
         if hex_:
             current_hatch_colors[group] = hex_.upper()
             rebuild_color_rows()
@@ -6753,7 +6858,7 @@ def open_config_gui():
 
     def pick_series_color_for(series: str):
         cur = current_series_colors.get(series, "#777777")
-        _, hex_ = colorchooser.askcolor(color=cur, title=f"Choose line color for {series}")
+        hex_ = choose_scheme_color(colors_frame, cur, f"Choose line color for {series}")
         if hex_:
             current_series_colors[series] = hex_.upper()
             btn = series_color_buttons.get(series)
@@ -6812,7 +6917,7 @@ def open_config_gui():
             except Exception: pass
 
     def _pick_outline_all():
-        _, hex_ = colorchooser.askcolor(color="#000000", title="Outline colour for all groups")
+        hex_ = choose_scheme_color(colors_frame, "#000000", "Outline colour for all groups")
         if hex_:
             for g in categories:
                 current_outline_colors[g] = hex_.upper()
@@ -6827,7 +6932,7 @@ def open_config_gui():
 
     def _pick_outline_for(group):
         cur = current_outline_colors.get(group) or "#000000"
-        _, hex_ = colorchooser.askcolor(color=cur, title=f"Outline colour for {group}")
+        hex_ = choose_scheme_color(colors_frame, cur, f"Outline colour for {group}")
         if hex_:
             current_outline_colors[group] = hex_.upper()
             _build_outline_tab()
@@ -6865,11 +6970,40 @@ def open_config_gui():
         rebuild_color_rows()
 
     def set_default_palette():
-        # Fill colors only; leave patterns/error/point colors as the user set them.
+        # Apply the chosen Prism scheme to fills and series lines;
+        # leave patterns/error/point colors as the user set them.
+        set_active_scheme(color_scheme_var.get())
         auto = ensure_colors_for_keys(categories, {})
         current_colors.clear()
         current_colors.update(auto)
+        current_series_colors.clear()
         rebuild_color_rows()
+
+    color_scheme_var = tk.StringVar(value=ACTIVE_SCHEME["name"])
+    scheme_row = ttk.Frame(colors_frame)
+    scheme_row.grid(row=2, column=0, sticky="we", pady=(8, 0))
+    ttk.Label(scheme_row, text="Color scheme").pack(side="left")
+    scheme_cb = ttk.Combobox(scheme_row, textvariable=color_scheme_var,
+                             values=list(PRISM_SCHEMES), state="readonly", width=16)
+    scheme_cb.pack(side="left", padx=(8, 8))
+    scheme_preview = tk.Canvas(scheme_row, height=16, width=120,
+                               highlightthickness=0, bg="#FFFFFF")
+    scheme_preview.pack(side="left")
+
+    def _draw_scheme_preview():
+        scheme_preview.delete("all")
+        pal = PRISM_SCHEMES.get(color_scheme_var.get(), [])
+        w = 120 / max(1, len(pal))
+        for i, hx in enumerate(pal):
+            scheme_preview.create_rectangle(i * w, 0, (i + 1) * w, 16,
+                                            fill=hx, outline="#D0D0DA")
+
+    def _on_scheme_selected(_e=None):
+        _draw_scheme_preview()
+        set_default_palette()
+
+    scheme_cb.bind("<<ComboboxSelected>>", _on_scheme_selected)
+    _draw_scheme_preview()
 
     def select_all_groups():
         for g in selected_groups:
@@ -6906,14 +7040,8 @@ def open_config_gui():
             selected_groups[g].set(g in keep)
         rebuild_color_rows()
 
-    for _c in range(2):
-        toolbar_frame.grid_columnconfigure(_c, weight=1, uniform="gc_btns")
-    ttk.Button(toolbar_frame, text="Fill with palette", command=set_default_palette).grid(row=0, column=0, padx=(0, 3), pady=(0, 4), sticky="ew")
-    ttk.Button(toolbar_frame, text="Clear all", command=clear_all_colors).grid(row=0, column=1, padx=(3, 0), pady=(0, 4), sticky="ew")
-    ttk.Button(toolbar_frame, text="Select all groups", command=select_all_groups).grid(row=1, column=0, padx=(0, 3), sticky="ew")
-    ttk.Button(toolbar_frame, text="Keep significant only", command=select_only_significant).grid(row=1, column=1, padx=(3, 0), sticky="ew")
     ttk.Checkbutton(toolbar_frame, text="Hide deselected groups in plots",
-                    variable=hide_deselected_plot).grid(row=2, column=0, columnspan=2, pady=(8, 0), sticky="w")
+                    variable=hide_deselected_plot).grid(row=0, column=0, sticky="w")
    
     rebuild_color_rows()
     series_factor_cb.bind("<<ComboboxSelected>>", lambda _e: _build_series_color_tab())
@@ -7110,6 +7238,7 @@ def open_config_gui():
             "series_factor": series_factor_var.get().strip(), 
             "x_col": x_col_var.get().strip(), 
             "x_label": x_label_var.get().strip(), 
+            "color_scheme": color_scheme_var.get(),
             "colors_json": json.dumps(ensure_colors_for_keys(categories, current_colors)),
             "series_colors_json": json.dumps(dict(current_series_colors)),
             "hatches_json": json.dumps(dict(current_hatches)),
