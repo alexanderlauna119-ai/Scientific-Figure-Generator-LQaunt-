@@ -8,19 +8,550 @@ import matplotlib.pyplot as plt
 from scipy import stats 
 from matplotlib.ticker import ScalarFormatter, FuncFormatter 
 # Local tools (same folder as this script) 
-from geometry_canvas import InteractivePlane 
 from analysis_extensions import ( 
     plot_kaplan_meier, 
     run_and_plot_exponential_regression_global, 
     run_and_plot_exponential_regressions_series 
 ) 
-from scientific_calculator import launch_calculator 
-from multiple_regression import MultipleRegressionWindow 
-from categorical_tests import CategoricalTestsWindow 
-from power_analysis import PowerAnalysisWindow 
-from survival_tool import SurvivalAnalysisWindow  
-from chemical_calculator import launch_chemical_calculator
-from geogebra_extras import install as install_geogebra
+print("=== Plot viewer v2 loaded from:", os.path.abspath(__file__), "===")
+# ===== BEGIN Tabbed panel layout + calm light theme =====
+import platform
+import tkinter as tk
+from tkinter import ttk, font as tkfont
+
+# --------------------------------------------------------------------------
+# Palette (calm light theme: white panels, soft grey canvas, lavender accent)
+# --------------------------------------------------------------------------
+C = {
+    "chrome":     "#FFFFFF",   # top bar
+    "panel":      "#FFFFFF",   # left settings panel
+    "panel2":     "#F3F3F8",   # buttons, segmented track, hovered rows
+    "panel3":     "#E8E8F3",   # pressed / active
+    "field":      "#FFFFFF",   # inputs
+    "border":     "#E3E3EC",
+    "divider":    "#ECECF2",
+    "fg":         "#33354A",
+    "muted":      "#8C8EA3",
+    "accent":     "#8E8FD6",   # soft lavender
+    "accent_hov": "#9FA0DE",
+    "accent_act": "#7778C6",
+    "accent_fg":  "#FFFFFF",
+    "accent_soft":"#EEEEFA",
+    "canvas":     "#F6F6F9",   # workspace behind the plot card
+    "card":       "#FFFFFF",
+}
+
+# LQuant logo (lavender #8E8FD6 badge, white "LQ"), embedded as base64 PNG
+LQUANT_LOGO_32 = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEHElEQVR42sVXS09bVxD+5jzuA2MgiWl4RWkDi8apg7qjVdpNVapWgpINm3RTtlU3Vhb5CVlE7qLqP8jK3URFrbKP6CqiAqQooCpVVAJKAjbgWL6vc6YL4xQVbEyBZDb3XN2jO9+Z+b6ZMwQAxSLL6Wkyt28vDKVSnd9bthPWmhFmqwAQjmdMJBIh5J+CxGy1+urHW7dGVxs+qbG4c+ePKcfr+klJPRDHIYyJcZImpYbWLhITr0XBznc3b354r1hkSQBQKCxNuH7XLyaJkSRhwgxJRHSSAJiZiWCUcpVUGmFtZzKfz81SofConwQWpXQycRwaIpI4RWNmo7UrjYk22OKqYLJ5z0tnoig4decAQEQyigLjeekMk80LgpiK44CFEIQ3ZEIIiuOACWJKAXwpSWI6AbYfCUOSxAD4kgBI4K0ZCXF4uAiH6YHo33171+2Yas1YoFZLQERwHNHUeRRZGMMQgsAMMDO0FlCq/n5kAESAtQzHkfhifACVVzHm5l7gvzxtOH/3YicuZ7vRm3ERx4y/V6tYWtrC9nYExxEtQYhWp1eKcOVKNy6/37XvJ0SEMLQYG8tgevoich/0IEkYvi/x8Ue9+ObGe+jr8xHH3DIdh6bAGEYYmn0nj2OLvj4fn35yHuWtCMXiU5RKIQBgdPQMvvpyEOPj/bh796/WHGuPhLTv9EliMTzcCQB4+HATL18G6OzU8H2JxaUy1tdr6DvvI5NxEce2aRSOJcF0WgMAyuV6ro2xdbAMbG6GYAZSHQrW/s8UNItEQ2ZJwmAG9C7b95LUcUR9j2nNAdFmA0GtliAIDILAoFZLkCSM589rIAKGR9KIIososqhWE/i+wsBgB6LIolQKIWVzOap2nHueQjbbAyEAcJ0DpXKIx493MDbWi6u5M6hWDZaXt+E4AteuvYPOlMKDBy9QqcTwfQVrD0ZAhR8e8UF1wBhGKqUw8+3IgUVofr6EX39bxeBQCp9/1o8LFzpefwtDg/n5EuZ+fwkpW5fEAwHsBdLT7QCEfSFspMPs5rinx8HkxBDOnXNR/Pkplpa2cPas0zL8hwIA6kQ7mJR76z+hUomRy53B15NDCEODZ89qWFwsY3llB64rwU1QHMoBralpkWo8mRnptMbKyjbu3xfIZrvh+xLG8qFNqQ0StidTa+sNaGGxjIXFMpgZUordXsDHrwPtyRVwXVmXSpsHOFEADdke6WoEsH17NyK2AqAnSmkG8CaB2LpPeiIY9p7WHtlmpeo0vFvLWnvEsPcEsSgEQWXDcTzJzObUg85sHMeTQVDZIBYFkc9n19maGak0tHYlwAkflUltjmYAJ1q7UioNtmYmn8+ui2KRZT6fm61VS9dBtOZ5aaWUc+IzglIOeV5agWitVi1dz+dzs6+H07c5nv8DekgQfnPpvXUAAAAASUVORK5CYII="
+LQUANT_LOGO_64 = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAIUklEQVR42u1bXWxUxxX+zsydvXt3vV7bUNsxBkypC4TWKklRFCmN4S2FVhFNaylSaZ76WAcFoTwufowQEkof+1QRFMlqwkPatFJRXbehAqI21IRAAGHMT2rz49/9ubtzZ04f7u7aBgPF69TY6yNdybq+dzTnu9855zszO4Q5LJVicfAgmIg4lUqJ+m/s3UmWf8xsf8DMbcy2AU+hEYlRIrpGJP7Ogj4au3O0r6enxzIzHTwI6ukh+8A799/o7e2VXV1dBgCOHPnyDSHlr5jt80q5CEwAawJYa55G/yGEhJAOHOlA6zyIxD+tMb/et2/Tb+/3bU4AUqk+p6dnZ/DOO/9q92KJ30TceGeg88jnswBgiIiK7xCeTmMAzMwMQLpuDI5yUchn+nPZqV++/fZzl0s+PgBA6R+HDn22I+rVfiClasjlpgIiCIAElqSxZYb1vIRjjB71c5OvHTiw7a8zQaBSzPf0kD18eKBTRWIfA4hpnQ+IyMEyMGYOlHIdAFldyO7av7+jv+QzhX+A3333yzaG+IxIJLXOGyKSWEbGzEYpVzLbCYLd1t296VoqVaQ2M6CNOapUNFn88svK+bBCkNQ6HygVTWpjjjLPyAGHj5z/eU2s4Wg6PbpsaP+ocKipaXDS2dG9+/dtfU/09rKExQGtfS5m+WVtRERa+wyLA729LMXQzfOdjqM6iqVOYvmbzOezcBzVMXTzfKeQRHuUigKARfWYVSoKSbRHMOMlYzSIQNXiPRHIGA1mvCQAtBkTAFw9AIBBxgQA0CaIqM5aA1RBApyZCa01IKI6gSq3FQBWAKhyq1j23p86Sxq70jFn5mQuDroQYy84ADrgcBmiOHEpqSKnjWFobWFt6HjpvpQExwnXYngBkagYgFUNLkQxkIKAMTmp8aQFVQhCEFgUCgbxuIPGxhhqaxVcV8AaRjZrMDZewNhYAcZaRF2xYIyYNwDMgOMQfvraOtTWKgDAjZtZvP/+ICIR8T9PTgiC7xskkwqdL69Ce3stkkn1INO0xfBwDmfPjuHCxQk4joAQlYOwqK2vEIScb/CtjQns+mELYrGHT0cpgbVr41i7No729gT++KevYC0qBmHRACAC8nmDtnVx/GTPWggRxr+UhEwmwPXrGUxNaTiOQGNjFK2tMQCAMYzNm5NQSuDD4zcgBC1NBlgLRCICr7zSMsv5gYEx9P9tBJlMUP6yUhI2tNVg1641iMcdGMPYuDGB559rwOkzdxGLObB2fjQQi0X9fN5gy5Yk6uoiZeevXJnCHz6+hUKB4XkOYrHwcl2JS5cn8dHvb8JaLtN++/ZViMVCQJaUEGJmCEH4dnstmMNwsJZx8h934DhhubOWZ12JhMLVq2lcujwJorAUJhIKra0xaG0x31ZOLBb9PU9i1WoXRCEj7t0r4O5dH0qJOenMHD535crUrBLY3BSFtTzvZlYsRvKzlhGNSnjR6RW4sfE8goDxsE2nkDXA+LiepUATtWpp9gJSEoSg8pfUmsvK7xFtPAJty2EDAMoRqGQlY9EAMIaL1C2WI4dCr/jRSznSofAxLqlPW5EOEP//BDhdBfL56Y3aumQEjiTwQxEgWAskatSsHDCVDpZeCAgB5HIGo6OFsjOrV7uor48gCOYOAyFC1qxbF5t1//aID5oRSosOgBD02KvU9V29mi5WhVAHbP/+Kvh5A6LSc9OdoO8bNDREsGVLXZlF2WyAm7eyiCgx7w5xQZWgtYxsNkAQPLoZcl0B15U4/8U4XnhhNaJRCWsZHR31uDeax6lTd2etCRjDqK1V+NHuVnieLAuns/8ew9SUrkgJLigAyWQEnZ1N4ZrAI+Zz/osJZDIB0ukAf+kbxu5da8oA7tzRjA0bErh0abLYCxAaG6P47nfqUVPjIDAMRxJGRnycPn23DN6i9QLMYTZnBuqSCp0vNz32naHrGUxMFOB5EufOjSMed7Cjs6mc3dvWx9G2Pj73hCVhZCSHD4/fgDEMx6HF7QajUTnvjiwURAKnTt3B7REfL764GmvWxMrULzlWks6ZTIBz58Zw+sw9aG0rdr4iAEqK7s8nhqHUkwEwOakh5fTkPc/B4FAaQ9czaGqKoqHBxbbv1aOlJVZ2vq9vGAPnxlEoGCglEImIipqgBWEAM/D55+NPnIFdV8xijbUMNxIWpNu3fQwOppHNBuj62XqUwrulJYYzn94DAPi+KY4jFxcAAKGepyen/lxglhRhXV0EN25kMDycQ3OzB2MYmzbV4o1ffBMXLk6iUDAgAi5cmIQxXJEUrhgAy/wY+frkrAIYxjBOnPgPXn99A6QM2+PmZg/NzR4AoFCwuHhxsnLdgqfQmEN63/oqh999MIQ7d/wHEu3MFaMluyj6uDBxXYmhoQzeOzaIZ57xkExGQACyuQBjY4VZzdSyA6BU/kpL7NevZ2BtutwWS0nz3oRZMgDMTI6RiLhPH/DyDoG5gOCvYXNwZXt8BYAVAKocAGYeF0J+PRnmKa6vQkgw87gAcE1KByBUDwAEltIBgGuCCJ9IqcBcPQAwg6VUIMInwjAf19qvtnwgtPZhmI+L9a1b+4NAD7huDABMFThvXDeGINAD61u39ouuLjIQOKRUlLgKEiEzs1JRgsChri4yIpVi8dabzx5LZ0ZPel7CYeZgGTsfeF7CSWdGT7715rPHUikOf99FBCgp92rtTyjlOsxslqHzRinX0dqfUFLuLbXRoqeHbCoF6u7ePBho/1UA2fB01fJhQvHYnASQDbT/anf35sFUKjxKKwAgBKHP2b+/oz/vT+0motHpcOAlfJKEbYn2RDSa96d2h2cG+5zSOeKVo7P3j1DVh6enmVA9x+f/C3vLfehsPg58AAAAAElFTkSuQmCC"
+
+_DARK_CLASSES = {
+    "TFrame", "TLabel", "TLabelframe", "TEntry", "TCombobox", "TCheckbutton",
+    "TRadiobutton", "TButton", "TNotebook", "TSpinbox", "TSeparator",
+}
+
+
+def _family() -> str:
+    try:
+        return tkfont.nametofont("TkDefaultFont").actual("family")
+    except Exception:
+        return "TkDefaultFont"
+
+
+def apply_pro_inspector_theme(root: tk.Tk) -> None:
+    """Call AFTER your existing light theme. Adds chrome + Dark.* styles."""
+    s = ttk.Style(root)
+    fam = _family()
+    f9, f9b, f8 = (fam, 9), (fam, 9, "bold"), (fam, 8)
+
+    def flat(name, bg, **kw):
+        s.configure(name, background=bg, bordercolor=bg, lightcolor=bg,
+                    darkcolor=bg, focuscolor=bg, **kw)
+
+    # ---- chrome -----------------------------------------------------------
+    s.configure("Chrome.TFrame", background=C["chrome"])
+    s.configure("Canvas.TFrame", background=C["canvas"])
+    s.configure("Top.TLabel", background=C["chrome"], foreground=C["fg"], font=(fam, 11, "bold"))
+    s.configure("TopMuted.TLabel", background=C["chrome"], foreground=C["muted"], font=f9)
+    s.configure("FileChip.TLabel", background=C["panel2"], foreground=C["fg"],
+                padding=(10, 4), font=f9)
+    s.configure("Status.TLabel", background=C["chrome"], foreground=C["muted"], font=f8)
+    s.configure("StatusOk.TLabel", background=C["chrome"], foreground=C["accent"], font=f8)
+
+    flat("Top.TButton", C["panel2"], foreground=C["fg"], padding=(12, 5), font=f9)
+    s.map("Top.TButton", background=[("pressed", C["panel3"]), ("active", C["panel3"])],
+          lightcolor=[("active", C["panel3"])], darkcolor=[("active", C["panel3"])],
+          bordercolor=[("active", C["panel3"])])
+
+    flat("Run.TButton", C["accent"], foreground=C["accent_fg"], padding=(16, 5), font=f9b)
+    s.map("Run.TButton",
+          background=[("pressed", C["accent_act"]), ("active", C["accent_hov"])],
+          lightcolor=[("pressed", C["accent_act"]), ("active", C["accent_hov"])],
+          darkcolor=[("pressed", C["accent_act"]), ("active", C["accent_hov"])],
+          bordercolor=[("pressed", C["accent_act"]), ("active", C["accent_hov"])])
+
+    # ---- icon rail --------------------------------------------------------
+    flat("Rail.TButton", C["chrome"], foreground=C["muted"], padding=(2, 8),
+         font=f9, anchor="center", justify="center", width=7)
+    s.map("Rail.TButton", background=[("active", C["panel2"])],
+          foreground=[("active", C["fg"])],
+          bordercolor=[("active", C["panel2"])], lightcolor=[("active", C["panel2"])],
+          darkcolor=[("active", C["panel2"])])
+    flat("RailOn.TButton", C["panel"], foreground=C["accent"], padding=(2, 8),
+         font=f9b, anchor="center", justify="center", width=7)
+    s.map("RailOn.TButton", background=[("active", C["panel"])])
+    s.configure("RailMark.TFrame", background=C["accent"])
+    s.configure("RailGap.TFrame", background=C["chrome"])
+
+    # ---- panels -----------------------------------------------------------
+    s.configure("Dark.TFrame", background=C["panel"])
+    s.configure("Divider.TFrame", background=C["divider"])
+    s.configure("Dark.TLabel", background=C["panel"], foreground=C["fg"], font=f9)
+    s.configure("DarkMuted.TLabel", background=C["panel"], foreground=C["muted"], font=f8)
+    s.configure("PanelTitle.TLabel", background=C["panel"], foreground=C["fg"], font=(fam, 11, "bold"))
+    flat("SectionHeader.TButton", C["panel"], foreground=C["muted"], font=f9b,
+         anchor="w", padding=(14, 9))
+    s.map("SectionHeader.TButton", background=[("active", C["panel2"])],
+          foreground=[("active", C["fg"])], bordercolor=[("active", C["panel2"])],
+          lightcolor=[("active", C["panel2"])], darkcolor=[("active", C["panel2"])])
+
+    # ---- form controls inside panels ---------------------------------------
+    s.configure("Dark.TEntry", fieldbackground=C["field"], foreground=C["fg"],
+                insertcolor=C["fg"], bordercolor=C["border"], lightcolor=C["field"],
+                darkcolor=C["field"], padding=(6, 4), selectbackground=C["accent"],
+                selectforeground=C["accent_fg"])
+    s.map("Dark.TEntry", bordercolor=[("focus", C["accent"])],
+          lightcolor=[("focus", C["accent"])],
+          fieldbackground=[("disabled", C["panel"])], foreground=[("disabled", C["muted"])])
+
+    s.configure("Dark.TCombobox", fieldbackground=C["field"], background=C["panel2"],
+                foreground=C["fg"], arrowcolor=C["muted"], bordercolor=C["border"],
+                lightcolor=C["field"], darkcolor=C["field"], padding=(6, 4),
+                insertcolor=C["fg"], selectbackground=C["field"], selectforeground=C["fg"])
+    s.map("Dark.TCombobox",
+          fieldbackground=[("readonly", C["field"]), ("disabled", C["panel"])],
+          foreground=[("readonly", C["fg"]), ("disabled", C["muted"])],
+          selectbackground=[("readonly", C["field"])],
+          selectforeground=[("readonly", C["fg"])],
+          background=[("active", C["panel3"]), ("readonly", C["panel2"])],
+          arrowcolor=[("active", C["accent"])],
+          bordercolor=[("focus", C["accent"]), ("active", C["muted"])],
+          lightcolor=[("focus", C["accent"])])
+    s.configure("Dark.TSpinbox", fieldbackground=C["field"], background=C["panel2"],
+                foreground=C["fg"], arrowcolor=C["muted"], bordercolor=C["border"],
+                lightcolor=C["field"], darkcolor=C["field"], padding=(6, 4))
+
+    for w in ("Dark.TCheckbutton", "Dark.TRadiobutton"):
+        s.configure(w, background=C["panel"], foreground=C["fg"], font=f9,
+                    indicatorbackground=C["field"], indicatorforeground=C["accent_fg"],
+                    upperbordercolor=C["border"], lowerbordercolor=C["border"],
+                    focuscolor=C["panel"])
+        s.map(w, background=[("active", C["panel"])],
+              indicatorbackground=[("selected", C["accent"]), ("active", C["panel2"])],
+              foreground=[("disabled", C["muted"])])
+
+    s.configure("Dark.TButton", background=C["panel2"], foreground=C["fg"],
+                bordercolor=C["border"], lightcolor=C["panel2"], darkcolor=C["panel2"],
+                focuscolor=C["panel2"], padding=(10, 4), font=f9)
+    s.map("Dark.TButton", background=[("pressed", C["panel3"]), ("active", C["panel3"])],
+          lightcolor=[("active", C["panel3"])], darkcolor=[("active", C["panel3"])],
+          bordercolor=[("active", C["muted"])], foreground=[("disabled", C["muted"])])
+
+    s.configure("Dark.TLabelframe", background=C["panel"], bordercolor=C["divider"],
+                lightcolor=C["panel"], darkcolor=C["panel"], padding=(10, 6))
+    s.configure("Dark.TLabelframe.Label", background=C["panel"], foreground=C["muted"], font=f8)
+    s.configure("Dark.TSeparator", background=C["divider"])
+
+    s.configure("Dark.TNotebook", background=C["panel"], borderwidth=0,
+                bordercolor=C["panel"], lightcolor=C["panel"], darkcolor=C["panel"],
+                tabmargins=(0, 0, 0, 0))
+    s.configure("Dark.TNotebook.Tab", background=C["panel"], foreground=C["muted"],
+                padding=(9, 4), bordercolor=C["panel"], lightcolor=C["panel"],
+                darkcolor=C["panel"], font=f8)
+    s.map("Dark.TNotebook.Tab",
+          background=[("selected", C["panel2"]), ("active", C["panel2"])],
+          foreground=[("selected", C["accent"]), ("active", C["fg"])],
+          lightcolor=[("selected", C["panel2"])], bordercolor=[("selected", C["panel2"])])
+
+    s.configure("Dark.Vertical.TScrollbar", troughcolor=C["panel"], background=C["panel2"],
+                bordercolor=C["panel"], lightcolor=C["panel2"], darkcolor=C["panel2"],
+                arrowcolor=C["muted"], gripcount=0, arrowsize=11)
+    s.map("Dark.Vertical.TScrollbar", background=[("active", C["panel3"])])
+    s.configure("Dark.TPanedwindow", background=C["divider"])
+
+    # ---- calm tabbed layout extras ------------------------------------------
+    s.configure("Badge.TLabel", background=C["accent"], foreground=C["accent_fg"],
+                font=(fam, 9, "bold"), padding=(6, 3))
+    s.configure("Brand.TLabel", background=C["chrome"], foreground=C["fg"],
+                font=(fam, 13, "bold"))
+    s.configure("FileName.TLabel", background=C["chrome"], foreground=C["fg"], font=(fam, 10))
+    flat("Top.TButton", C["chrome"], foreground=C["fg"], padding=(12, 5), font=f9)
+    s.configure("Top.TButton", bordercolor=C["border"])
+    s.map("Top.TButton", background=[("pressed", C["panel3"]), ("active", C["panel2"])],
+          bordercolor=[("active", C["border"]), ("!active", C["border"])],
+          lightcolor=[("active", C["panel2"])], darkcolor=[("active", C["panel2"])])
+    # project switcher tabs in the top bar
+    flat("ProjTab.TButton", C["chrome"], foreground=C["muted"], padding=(10, 5), font=f9)
+    s.map("ProjTab.TButton", background=[("active", C["panel2"])], foreground=[("active", C["fg"])],
+          bordercolor=[("active", C["panel2"])], lightcolor=[("active", C["panel2"])],
+          darkcolor=[("active", C["panel2"])])
+    flat("ProjTabOn.TButton", C["accent_soft"], foreground=C["accent_act"], padding=(10, 5), font=f9b)
+    s.map("ProjTabOn.TButton", background=[("active", C["accent_soft"])])
+    flat("ProjClose.TButton", C["chrome"], foreground=C["muted"], padding=(4, 5), font=f9, width=2)
+    s.map("ProjClose.TButton", background=[("active", C["panel3"])], foreground=[("active", C["fg"])],
+          bordercolor=[("active", C["panel3"])], lightcolor=[("active", C["panel3"])],
+          darkcolor=[("active", C["panel3"])])
+    flat("ProjCloseOn.TButton", C["accent_soft"], foreground=C["accent_act"], padding=(4, 5), font=f9, width=2)
+    s.map("ProjCloseOn.TButton", background=[("active", C["panel3"])])
+    # figure tabs (Figure 1, 2, 3...) above the plot, inside a project
+    flat("FigTab.TButton", C["canvas"], foreground=C["muted"], padding=(10, 4), font=f9)
+    s.map("FigTab.TButton", background=[("active", C["panel2"])], foreground=[("active", C["fg"])],
+          bordercolor=[("active", C["panel2"])], lightcolor=[("active", C["panel2"])],
+          darkcolor=[("active", C["panel2"])])
+    flat("FigTabOn.TButton", "#FFFFFF", foreground=C["fg"], padding=(10, 4), font=f9b)
+    s.map("FigTabOn.TButton", background=[("active", "#FFFFFF")])
+    flat("FigClose.TButton", C["canvas"], foreground=C["muted"], padding=(3, 4), font=f9, width=2)
+    s.map("FigClose.TButton", background=[("active", C["panel3"])], foreground=[("active", C["fg"])],
+          bordercolor=[("active", C["panel3"])], lightcolor=[("active", C["panel3"])],
+          darkcolor=[("active", C["panel3"])])
+    flat("FigCloseOn.TButton", "#FFFFFF", foreground=C["muted"], padding=(3, 4), font=f9, width=2)
+    s.map("FigCloseOn.TButton", background=[("active", C["panel3"])])
+    s.configure("Seg.TFrame", background=C["panel2"])
+    flat("Seg.TButton", C["panel2"], foreground=C["muted"], padding=(4, 6), font=f9, anchor="center")
+    s.map("Seg.TButton", background=[("active", C["panel3"])], foreground=[("active", C["fg"])],
+          bordercolor=[("active", C["panel3"])], lightcolor=[("active", C["panel3"])],
+          darkcolor=[("active", C["panel3"])])
+    flat("SegOn.TButton", C["card"], foreground=C["fg"], padding=(4, 6), font=f9b, anchor="center")
+    s.map("SegOn.TButton", background=[("active", C["card"])])
+    flat("RunBig.TButton", C["accent"], foreground=C["accent_fg"], padding=(16, 10), font=(fam, 10, "bold"))
+    s.map("RunBig.TButton",
+          background=[("pressed", C["accent_act"]), ("active", C["accent_hov"])],
+          lightcolor=[("pressed", C["accent_act"]), ("active", C["accent_hov"])],
+          darkcolor=[("pressed", C["accent_act"]), ("active", C["accent_hov"])],
+          bordercolor=[("pressed", C["accent_act"]), ("active", C["accent_hov"])])
+    s.configure("Card.TFrame", background=C["card"], bordercolor=C["border"], relief="solid", borderwidth=1)
+    s.configure("CardFlat.TFrame", background=C["card"])
+    s.configure("Summary.TLabel", background=C["card"], foreground=C["fg"], font=f9)
+    s.configure("SummaryDot.TLabel", background=C["card"], foreground=C["border"], font=f9)
+    s.configure("SummaryDotOk.TLabel", background=C["card"], foreground=C["accent"], font=f9)
+    s.configure("Status.TLabel", background=C["card"], foreground=C["muted"], font=f8)
+    s.configure("StatusOk.TLabel", background=C["card"], foreground=C["accent"], font=f8)
+    s.configure("Center.TNotebook", background=C["canvas"], borderwidth=0, bordercolor=C["canvas"],
+                lightcolor=C["canvas"], darkcolor=C["canvas"], tabmargins=(0, 0, 0, 8))
+    s.configure("Center.TNotebook.Tab", background=C["canvas"], foreground=C["muted"],
+                padding=(12, 6), bordercolor=C["canvas"], lightcolor=C["canvas"],
+                darkcolor=C["canvas"], font=f9, borderwidth=0)
+    s.map("Center.TNotebook.Tab",
+          background=[("selected", C["canvas"]), ("active", C["canvas"])],
+          foreground=[("selected", C["accent_act"]), ("active", C["fg"])],
+          font=[("selected", f9b)],
+          bordercolor=[("selected", C["canvas"])], lightcolor=[("selected", C["canvas"])])
+    s.configure("PanelFoot.TFrame", background=C["panel"])
+    s.configure("Toggle.TCheckbutton", background=C["panel"], foreground=C["muted"], font=f8,
+                indicatorbackground=C["field"], indicatorforeground=C["accent_fg"],
+                upperbordercolor=C["border"], lowerbordercolor=C["border"], focuscolor=C["panel"])
+    s.map("Toggle.TCheckbutton", background=[("active", C["panel"])],
+          indicatorbackground=[("selected", C["accent"]), ("active", C["panel2"])])
+
+
+class DarkScope:
+    """Re-styles every default-styled widget created inside the given
+    containers as Dark.*, including rows your code rebuilds later
+    (group colour rows etc.). Widgets with an explicit style are left alone."""
+
+    def __init__(self, root: tk.Misc, *containers: tk.Misc):
+        self._paths = [str(c) for c in containers]
+        root.bind_all("<Map>", self._on_map, add="+")
+
+    def _inside(self, w) -> bool:
+        p = str(w)
+        return any(p == c or p.startswith(c + ".") for c in self._paths)
+
+    def _on_map(self, event):
+        w = event.widget
+        if isinstance(w, str):
+            return
+        self.restyle(w)
+
+    def restyle(self, w) -> None:
+        if not self._inside(w):
+            return
+        try:
+            if isinstance(w, ttk.Widget):
+                cls = w.winfo_class()
+                if cls == "TScrollbar":
+                    if not w.cget("style") and str(w.cget("orient")) == "vertical":
+                        w.configure(style="Dark.Vertical.TScrollbar")
+                elif cls in _DARK_CLASSES and not w.cget("style"):
+                    w.configure(style="Dark." + cls)
+                    if cls == "TLabel" and str(w.cget("foreground")):
+                        w.configure(foreground=C["muted"])
+            elif isinstance(w, (tk.Listbox, tk.Text)):
+                w.configure(bg=C["field"], fg=C["fg"], selectbackground=C["accent"],
+                            selectforeground=C["accent_fg"], relief="flat", borderwidth=0,
+                            highlightthickness=1, highlightbackground=C["border"],
+                            highlightcolor=C["accent"])
+                if isinstance(w, tk.Listbox):
+                    w.configure(activestyle="none")
+                else:
+                    w.configure(insertbackground=C["fg"])
+        except tk.TclError:
+            pass
+
+    def restyle_tree(self, w) -> None:
+        self.restyle(w)
+        for child in w.winfo_children():
+            self.restyle_tree(child)
+
+
+class ScrollFrame(ttk.Frame):
+    """Vertically scrollable dark frame. Put widgets in `.inner`."""
+
+    def __init__(self, master, **kw):
+        super().__init__(master, style="Dark.TFrame", **kw)
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, background=C["panel"])
+        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview,
+                                  style="Dark.Vertical.TScrollbar")
+        self.canvas.configure(yscrollcommand=self.vbar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.vbar.pack(side="right", fill="y")
+        self.inner = ttk.Frame(self.canvas, style="Dark.TFrame")
+        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>", lambda _e: self.canvas.configure(
+            scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
+        self.canvas.bind("<Enter>", self._bind_wheel)
+        self.canvas.bind("<Leave>", self._unbind_wheel)
+
+    def _scroll(self, units):
+        top, bottom = self.canvas.yview()
+        if top <= 0 and bottom >= 1:
+            return  # content fits, don't scroll
+        self.canvas.yview_scroll(units, "units")
+
+    def _bind_wheel(self, _e=None):
+        sysname = platform.system()
+        if sysname == "Windows":
+            self.canvas.bind_all("<MouseWheel>", lambda e: self._scroll(-int(e.delta / 120) * 3))
+        elif sysname == "Darwin":
+            self.canvas.bind_all("<MouseWheel>", lambda e: self._scroll(-int(e.delta)))
+        else:
+            self.canvas.bind_all("<Button-4>", lambda e: self._scroll(-3))
+            self.canvas.bind_all("<Button-5>", lambda e: self._scroll(3))
+
+    def _unbind_wheel(self, _e=None):
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.canvas.unbind_all(seq)
+
+
+class Section(ttk.Frame):
+    """Collapsible inspector section. Grid your label/field rows into `.body`."""
+
+    def __init__(self, master, title: str, open_: bool = True):
+        super().__init__(master, style="Dark.TFrame")
+        self._title = title.upper()
+        self._open = open_
+        self.header = ttk.Button(self, style="SectionHeader.TButton", command=self.toggle)
+        self.header.pack(fill="x")
+        self.body = ttk.Frame(self, style="Dark.TFrame", padding=(14, 0, 14, 12))
+        self.body.grid_columnconfigure(0, minsize=118)
+        self.body.grid_columnconfigure(1, weight=1)
+        ttk.Frame(self, style="Divider.TFrame", height=1).pack(side="bottom", fill="x")
+        self._sync()
+
+    def _sync(self):
+        self.header.configure(text=("▾   " if self._open else "▸   ") + self._title)
+        if self._open:
+            self.body.pack(fill="x", before=self.pack_slaves()[-1] if self.pack_slaves() else None)
+        else:
+            self.body.pack_forget()
+
+    def toggle(self):
+        self._open = not self._open
+        self._sync()
+
+
+class Inspector(ttk.Frame):
+    """Right-hand settings panel with one scrollable page per rail button."""
+
+    def __init__(self, master, scope: DarkScope | None = None, **kw):
+        super().__init__(master, style="Dark.TFrame", **kw)
+        self.scope = scope
+        head = ttk.Frame(self, style="Dark.TFrame", padding=(14, 12, 14, 8))
+        head.pack(fill="x")
+        self.title = ttk.Label(head, text="", style="PanelTitle.TLabel")
+        self.title.pack(side="left")
+        self.subtitle = ttk.Label(head, text="", style="DarkMuted.TLabel")
+        self.subtitle.pack(side="left", padx=(8, 0), pady=(3, 0))
+        ttk.Frame(self, style="Divider.TFrame", height=1).pack(fill="x")
+        self._pages: dict[str, tuple[ScrollFrame, str, str]] = {}
+        self.current = None
+
+    def add_page(self, key: str, title: str, subtitle: str = "") -> ScrollFrame:
+        sf = ScrollFrame(self)
+        self._pages[key] = (sf, title, subtitle)
+        if self.current is None:
+            self.show(key)
+        return sf
+
+    def page(self, key: str) -> ttk.Frame:
+        return self._pages[key][0].inner
+
+    def show(self, key: str) -> None:
+        if self.current == key:
+            return
+        if self.current is not None:
+            self._pages[self.current][0].pack_forget()
+        sf, title, subtitle = self._pages[key]
+        sf.pack(fill="both", expand=True)
+        self.title.configure(text=title)
+        self.subtitle.configure(text=subtitle)
+        self.current = key
+        if self.scope is not None:
+            self.scope.restyle_tree(sf)
+
+
+class TabbedPanel(ttk.Frame):
+    """Left settings panel: a segmented tab switcher on top, one scrollable
+    page per tab, and a footer (Run analysis + auto-update) pinned below."""
+
+    def __init__(self, master, scope: DarkScope | None = None, **kw):
+        super().__init__(master, style="Dark.TFrame", **kw)
+        self.scope = scope
+        head = ttk.Frame(self, style="Dark.TFrame", padding=(14, 14, 14, 10))
+        head.pack(side="top", fill="x")
+        self._seg = ttk.Frame(head, style="Seg.TFrame", padding=3)
+        self._seg.pack(fill="x")
+        self.footer = ttk.Frame(self, style="PanelFoot.TFrame", padding=(14, 12, 14, 12))
+        self.footer.pack(side="bottom", fill="x")
+        ttk.Frame(self, style="Divider.TFrame", height=1).pack(side="bottom", fill="x")
+        self._body = ttk.Frame(self, style="Dark.TFrame")
+        self._body.pack(side="top", fill="both", expand=True)
+        self._pages: dict = {}
+        self._btns: dict = {}
+        self._alias: dict = {}
+        self.current = None
+
+    def add_page(self, key: str, label: str) -> ScrollFrame:
+        sf = ScrollFrame(self._body)
+        self._pages[key] = sf
+        col = len(self._btns)
+        b = ttk.Button(self._seg, text=label, style="Seg.TButton", takefocus=False,
+                       command=lambda k=key: self.show(k))
+        b.grid(row=0, column=col, sticky="we", padx=1)
+        self._seg.grid_columnconfigure(col, weight=1, uniform="seg")
+        self._btns[key] = b
+        if self.current is None:
+            self.show(key)
+        return sf
+
+    def alias(self, name: str, key: str) -> None:
+        self._alias[name] = key
+
+    def page(self, key: str) -> ttk.Frame:
+        return self._pages[self._alias.get(key, key)].inner
+
+    def show(self, key: str) -> None:
+        key = self._alias.get(key, key)
+        if self.current == key:
+            return
+        if self.current is not None:
+            self._pages[self.current].pack_forget()
+        self._pages[key].pack(fill="both", expand=True)
+        for k, b in self._btns.items():
+            b.configure(style="SegOn.TButton" if k == key else "Seg.TButton")
+        self.current = key
+        if self.scope is not None:
+            self.scope.restyle_tree(self._pages[key])
+
+
+class IconRail(ttk.Frame):
+    """Narrow vertical nav. Buttons in the same group behave like tabs."""
+
+    def __init__(self, master):
+        super().__init__(master, style="Chrome.TFrame", padding=(0, 6))
+        self._btns: dict[str, tuple[ttk.Button, ttk.Frame, str]] = {}
+        self._bottom = ttk.Frame(self, style="Chrome.TFrame")
+        self._bottom.pack(side="bottom", fill="x")
+
+    def add(self, key, glyph, label, command, group=None, bottom=False) -> ttk.Button:
+        parent = self._bottom if bottom else self
+        row = ttk.Frame(parent, style="Chrome.TFrame")
+        row.pack(side="top", fill="x", pady=1)
+        mark = ttk.Frame(row, style="RailGap.TFrame", width=3)
+        mark.pack(side="left", fill="y")
+        btn = ttk.Button(row, text=f"{glyph}\n{label}", style="Rail.TButton", takefocus=False)
+        btn.pack(side="left", fill="x", expand=True)
+
+        def _cmd():
+            if group:
+                self.select(key)
+            command()
+        btn.configure(command=_cmd)
+        self._btns[key] = (btn, mark, group)
+        return btn
+
+    def separator(self):
+        ttk.Frame(self, style="Divider.TFrame", height=1).pack(fill="x", padx=12, pady=6)
+
+    def select(self, key):
+        if key not in self._btns:
+            return
+        group = self._btns[key][2]
+        for k, (b, m, g) in self._btns.items():
+            if g == group:
+                on = (k == key)
+                b.configure(style="RailOn.TButton" if on else "Rail.TButton")
+                m.configure(style="RailMark.TFrame" if on else "RailGap.TFrame")
+
+
+def stack_pairs(frame: tk.Misc, label_min: int = 118) -> None:
+    """Turn a wide 'label | field | label | field ...' grid into a single
+    'label | field' column so it fits a narrow inspector. Order is kept:
+    row 0 pair 1, row 0 pair 2, row 1 pair 1, ..."""
+    items = [(w, w.grid_info()) for w in frame.grid_slaves()]
+    items = [(w, i) for w, i in items if i]
+    if not items:
+        return
+    maxcol = max(int(i["column"]) + int(i["columnspan"]) - 1 for _, i in items)
+    npairs = maxcol // 2 + 1
+    for w, i in items:
+        r, c, span = int(i["row"]), int(i["column"]), int(i["columnspan"])
+        new_col = c % 2
+        new_span = 2 if (span >= 2 and new_col == 0) else 1
+        w.grid_configure(row=r * npairs + c // 2, column=new_col, columnspan=new_span,
+                         padx=(0 if new_col == 0 else (8, 0)))
+    for col in range(max(maxcol + 1, 2)):
+        frame.grid_columnconfigure(col, weight=0, minsize=0, uniform="")
+    frame.grid_columnconfigure(0, minsize=label_min)
+    frame.grid_columnconfigure(1, weight=1)
+
+
+def _rows_for_label(frame: tk.Misc, text: str):
+    for w in frame.grid_slaves():
+        try:
+            if w.winfo_class() == "TLabel" and str(w.cget("text")) == text:
+                row = int(w.grid_info()["row"])
+                return [x for x in frame.grid_slaves() if x.grid_info()
+                        and int(x.grid_info()["row"]) == row]
+        except (tk.TclError, KeyError):
+            continue
+    return []
+
+
+def show_when(var: tk.Variable, predicate, frame: tk.Misc, *labels: str) -> None:
+    """Hide the rows labelled `labels` in `frame` unless predicate(var.get())."""
+    rows = []
+    for t in labels:
+        rows.extend(_rows_for_label(frame, t))
+
+    def _apply(*_):
+        on = bool(predicate(var.get()))
+        for w in rows:
+            (w.grid if on else w.grid_remove)()
+    var.trace_add("write", _apply)
+    _apply()
+# ===== END Tabbed panel layout + calm light theme =====
 
 
 # Local import path insurance 
@@ -28,7 +559,6 @@ import sys
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__)) 
 if _THIS_DIR not in sys.path: 
     sys.path.insert(0, _THIS_DIR) 
-from parametric_tests import ParametricTestsWindow # NEW 
 # ===== BEGIN inlined significance_selector.py =====
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -563,28 +1093,27 @@ def apply_light_dust_blue_theme(root: "tk.Tk"):
     from tkinter import ttk, font as tkfont
 
     P = {
-        # Refined, professional palette (slate + steel-blue accent)
-        "bg":          "#F1F4F9",   # workspace canvas
-        "surface":     "#FFFFFF",   # cards / inputs
-        "surface_alt": "#E9EEF5",   # subtle fills, table headers
-        "border":      "#CED6E2",   # 1px hairlines
-        "border_soft": "#E2E7F0",
-        "fg":          "#0F172A",   # slate-900
-        "fg_muted":    "#64748B",   # slate-500
-        "accent":      "#1D4ED8",   # blue-700  (deeper, more corporate)
-        "accent_hov":  "#2563EB",
-        "accent_act":  "#1E40AF",
+        # Calm light palette: soft grey canvas, white cards, lavender accent
+        "bg":          "#F6F6F9",
+        "surface":     "#FFFFFF",
+        "surface_alt": "#F1F1F6",
+        "border":      "#E1E1EA",
+        "border_soft": "#ECECF2",
+        "fg":          "#33354A",
+        "fg_muted":    "#8C8EA3",
+        "accent":      "#8E8FD6",
+        "accent_hov":  "#9FA0DE",
+        "accent_act":  "#7778C6",
         "accent_fg":   "#FFFFFF",
-        "accent_soft": "#DBE7FF",
-        "danger":      "#DC2626",
-        "success":     "#059669",
-        "tab_bg":      "#E4EAF3",
+        "accent_soft": "#EEEEFA",
+        "danger":      "#D9534F",
+        "success":     "#3FA37C",
+        "tab_bg":      "#F1F1F6",
         "tab_sel":     "#FFFFFF",
-        # Neutral greys for scrollbars & section (labelframe) borders
-        "grey_border": "#B0B6BF",
-        "grey_thumb":  "#9AA1AB",
-        "grey_thumb_hov": "#7C838D",
-        "grey_trough": "#DDE1E6",
+        "grey_border": "#D6D6E0",
+        "grey_thumb":  "#C9CAD8",
+        "grey_thumb_hov": "#A9AAC2",
+        "grey_trough": "#F3F3F8",
     }
 
 
@@ -787,6 +1316,147 @@ from matplotlib.backends.backend_tkagg import (
 # ---------------------------------------------------------------------------
 # GraphPad Prism-style defaults (clean, publication-quality look)
 # ---------------------------------------------------------------------------
+# Prism-like palette: clear, saturated hues that stay distinct when lightened
+PRISM_PALETTE = [
+    "#2E6FD8",  # blue
+    "#E0393E",  # red
+    "#23A35A",  # green
+    "#8E44C9",  # purple
+    "#F28C28",  # orange
+    "#1BA8B8",  # teal
+    "#C2185B",  # magenta
+    "#7A5C3E",  # brown
+    "#5D6D7E",  # slate
+    "#B7950B",  # ochre
+]
+
+
+def _mix(color, other, t):
+    """Blend *color* toward *other* by t (0..1)."""
+    import matplotlib.colors as _mc
+    try:
+        a = np.array(_mc.to_rgb(color)); b = np.array(_mc.to_rgb(other))
+        return _mc.to_hex(a + (b - a) * float(t))
+    except Exception:
+        return color
+
+
+def prism_fill(color):
+    """Bar/box fill: the group colour lightened, like Prism's pastel columns."""
+    return _mix(color, "#FFFFFF", 0.50)
+
+
+def prism_dark(color):
+    return _mix(color, "#000000", 0.25)
+
+
+PRISM_INK = "#000000"
+
+# Shared outline for points and bars/boxes/violins, set from the Style tab.
+# mode: "None" (standard: no outlines), "Default" (Prism black outlines),
+# "Custom" (one colour + width for all).
+# OUTLINE_COLORS holds a per-group outline colour; a group that has one is
+# outlined in that colour whatever the mode, so single bars can be outlined.
+OUTLINE = {"mode": "None", "color": "#000000", "width": 1.0,
+           "points": True, "bars": True}
+OUTLINE_COLORS = {}  # per-group outline colour
+
+
+def _outline(kind, default_color, default_width, group=None):
+    """Return (edgecolor, linewidth) for kind 'points' or 'bars'."""
+    if not OUTLINE.get(kind, True):
+        return "none", 0.0
+    mode = OUTLINE.get("mode", "None")
+    shared_w = float(OUTLINE.get("width", 1.0))
+    gc = OUTLINE_COLORS.get(group) if group is not None else None
+    if gc:
+        if mode == "Default" and default_width > 0:
+            return gc, default_width
+        return gc, (shared_w if shared_w > 0 else 1.0)
+    if mode == "Default":
+        return default_color, default_width
+    if mode == "Custom":
+        return OUTLINE.get("color", "#000000"), shared_w
+    return "none", 0.0
+
+
+def point_outline(default_color=None, default_width=0.8, group=None):
+    return _outline("points", PRISM_INK if default_color is None else default_color, default_width, group)
+
+
+def bar_outline(default_color=None, default_width=1.0, group=None):
+    return _outline("bars", PRISM_INK if default_color is None else default_color, default_width, group)
+
+
+def prism_xticklabels(ax, labels, positions=None, fontsize=None, col_width_in=None):
+    """Bold category labels, horizontal when they fit (Prism default),
+    angled 45 degrees only when they would collide."""
+    labels = [str(l) for l in labels]
+    if positions is None:
+        positions = np.arange(len(labels))
+    ax.set_xticks(positions)
+    fs = float(fontsize or _mpl_rc("xtick.labelsize", 12))
+    # Approx. width of one bold character in inches at this font size
+    char_in = fs * 0.62 / 72.0
+    longest = max((len(l) for l in labels), default=0)
+    if col_width_in is None:
+        try:
+            w_in = ax.figure.get_size_inches()[0] * ax.get_position().width
+            col_width_in = w_in / max(1, len(labels))
+        except Exception:
+            col_width_in = 0.6
+    if longest * char_in <= col_width_in * 0.98:
+        ax.set_xticklabels(labels, rotation=0, ha="center",
+                           fontsize=fs, fontweight="bold")
+    else:
+        ax.set_xticklabels(labels, rotation=45, ha="right",
+                           rotation_mode="anchor", fontsize=fs, fontweight="bold")
+
+
+def _mpl_rc(key, default):
+    try:
+        import matplotlib as _m
+        v = _m.rcParams.get(key, default)
+        return float(v) if not isinstance(v, str) else default
+    except Exception:
+        return default
+
+
+def prism_swarm_offsets(y, dot_w, dot_h, max_half):
+    """Deterministic Prism-style scatter: points spread sideways only as much
+    as needed to avoid overlapping, centred on the column.
+    dot_w / dot_h are a dot's diameter in data units (x and y)."""
+    y = np.asarray(y, dtype=float)
+    n = len(y)
+    out = np.zeros(n)
+    if n == 0 or dot_w <= 0 or dot_h <= 0:
+        return out
+    order = np.argsort(y, kind="mergesort")
+    placed_x, placed_y = [], []
+    steps = [0.0]
+    for k in range(1, 60):
+        steps += [k * 0.5, -k * 0.5]
+    for idx in order:
+        yi = y[idx]
+        px = np.asarray(placed_x); py = np.asarray(placed_y)
+        near = np.abs(py - yi) < dot_h if len(py) else np.array([], bool)
+        chosen = steps[-1] * dot_w
+        for st in steps:
+            cx = st * dot_w
+            if not near.any():
+                chosen = cx; break
+            dx = (px[near] - cx) / dot_w
+            dy = (py[near] - yi) / dot_h
+            if np.all(dx * dx + dy * dy >= 0.98):
+                chosen = cx; break
+        out[idx] = chosen
+        placed_x.append(chosen); placed_y.append(yi)
+    spread = np.max(np.abs(out)) if n else 0
+    if spread > max_half > 0:
+        out *= max_half / spread
+    return out
+
+
 def _apply_graphpad_style():
     import matplotlib as _mpl
     # Pick a Prism-like sans font if available, else fall back gracefully
@@ -803,13 +1473,15 @@ def _apply_graphpad_style():
         # Fonts
         "font.family": "sans-serif",
         "font.sans-serif": _preferred,
-        "font.size": 11,
+        "font.size": 12,
+        "font.weight": "bold",
+        "mathtext.default": "bf",
         "axes.titlesize": 12,
         "axes.titleweight": "bold",
         "axes.labelsize": 12,
         "axes.labelweight": "bold",
-        "xtick.labelsize": 10,
-        "ytick.labelsize": 10,
+        "xtick.labelsize": 12,
+        "ytick.labelsize": 12,
         "legend.fontsize": 10,
         "legend.frameon": False,
         # Axes / spines  (Prism: only left + bottom, thick)
@@ -818,7 +1490,7 @@ def _apply_graphpad_style():
         "axes.spines.left": True,
         "axes.spines.bottom": True,
         "axes.linewidth": 1.6,
-        "axes.edgecolor": "#222222",
+        "axes.edgecolor": "#000000",
         "axes.titlepad": 10,
         "axes.labelpad": 6,
         "axes.axisbelow": True,
@@ -848,10 +1520,7 @@ def _apply_graphpad_style():
         # Error bars
         "errorbar.capsize": 4,
         # Colour cycle (Prism-ish, colour-blind friendly)
-        "axes.prop_cycle": _mpl.cycler(color=[
-            "#1f77b4", "#d62728", "#2ca02c", "#9467bd",
-            "#ff7f0e", "#17becf", "#8c564b", "#e377c2",
-        ]),
+        "axes.prop_cycle": _mpl.cycler(color=PRISM_PALETTE),
     })
 
 _apply_graphpad_style()
@@ -870,7 +1539,7 @@ def _prettify_figure(fig):
                 for side in ("left", "bottom"):
                     if side in ax.spines:
                         ax.spines[side].set_linewidth(1.6)
-                        ax.spines[side].set_color("#222222")
+                        ax.spines[side].set_color("#000000")
                 # Ticks: outward, thick
                 ax.tick_params(axis="both", which="major",
                                direction="out", length=6, width=1.6,
@@ -878,7 +1547,12 @@ def _prettify_figure(fig):
                 ax.tick_params(axis="both", which="minor",
                                direction="out", length=3, width=1.0,
                                colors="#222222")
-            # Bold-ish axis labels and title
+            # Prism: every label and number in bold
+            try:
+                for _t in ax.get_xticklabels() + ax.get_yticklabels():
+                    _t.set_fontweight("bold")
+            except Exception:
+                pass
             try:
                 ax.xaxis.label.set_fontweight("bold")
                 ax.yaxis.label.set_fontweight("bold")
@@ -1126,19 +1800,466 @@ def _attach_pan_zoom(canvas, fig):
         pass
 
 
+# =====================================================================
+# GraphPad-style figure geometry + page zoom
+# ---------------------------------------------------------------------
+# Prism keeps the AXES a fixed physical size (inches) and lets the page
+# grow around it.  Significance brackets are spaced in POINTS (like text),
+# not in data units, so adding comparisons never squashes the bars.
+# Zooming magnifies the whole page (lines, text, dots scale together);
+# it never changes the axis range.
+# =====================================================================
+PRISM_AXIS_H_IN = 2.2      # length of the Y axis (data part), inches
+PRISM_COL_W_IN = 0.50      # horizontal space per column, inches
+PRISM_LW = 1.0             # default line thickness (axes, bars, error bars, brackets), pt
+PRISM_TICK_LEN = 4.0       # tick length, pt
+PRISM_BRACKET_GAP_PT = 5.0   # air between highest point under a bracket and its legs
+PRISM_BRACKET_LEG_PT = 4.0   # length of the downward end ticks
+PRISM_BRACKET_CLEAR_PT = 2.5 # air between one label and the next bracket's legs
+
+
+def prism_fix_axes_size(fig, ax, ax_w_in, ax_h_in, pad_in=0.06):
+    """Give `ax` an exact physical size and size the figure around everything
+    drawn (tick labels, rotated labels, brackets above the axes, legends).
+    Works like Prism: axis lengths are fixed, the page grows to fit."""
+    try:
+        fig.set_layout_engine("none")
+    except Exception:
+        try:
+            fig.set_tight_layout(False)
+        except Exception:
+            pass
+    # Generous temporary page so nothing is clipped while measuring
+    tmp_l, tmp_b = 3.0, 3.0
+    tmp_w, tmp_h = ax_w_in + 6.0, ax_h_in + 8.0
+    fig.set_size_inches(tmp_w, tmp_h, forward=False)
+    ax.set_position([tmp_l / tmp_w, tmp_b / tmp_h, ax_w_in / tmp_w, ax_h_in / tmp_h])
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    tb = fig.get_tightbbox(r)          # inches
+    left = max(0.0, tmp_l - tb.x0)
+    bottom = max(0.0, tmp_b - tb.y0)
+    right = max(0.0, tb.x1 - (tmp_l + ax_w_in))
+    top = max(0.0, tb.y1 - (tmp_b + ax_h_in))
+    W = left + ax_w_in + right + 2 * pad_in
+    H = bottom + ax_h_in + top + 2 * pad_in
+    fig.set_size_inches(W, H, forward=False)
+    ax.set_position([(left + pad_in) / W, (bottom + pad_in) / H, ax_w_in / W, ax_h_in / H])
+    fig._prism_fixed = True
+    fig._prism_fit = True
+    fig._prism_size = (W, H)
+    return W, H
+
+
+def prism_layout_brackets(brackets, col_tops, ax_h_in, y_min, y_max, sig_fs,
+                          text_labels, gap_mult=1.0, step_mult=1.0, leg_mult=1.0):
+    """Place brackets with Prism spacing measured in points.
+    brackets: list of dicts with x1, x2, text.  col_tops[i]: highest drawn
+    point of column i (data units).  Returns list of dicts with y_line and
+    leg (both data units)."""
+    dpp = float(y_max - y_min) / max(1e-9, ax_h_in * 72.0)   # data units per point
+    leg_pt = PRISM_BRACKET_LEG_PT * leg_mult
+    gap_pt = PRISM_BRACKET_GAP_PT * gap_mult
+
+    def _label_ink_pt(text):
+        t = str(text)
+        if set(t) <= {"*"}:
+            return 0.80 * (sig_fs + 2)          # asterisks sit low and are short
+        return 1.5 + 0.95 * sig_fs              # cap height of a p-value / "ns"
+
+    col_tops = np.asarray(col_tops, dtype=float)
+    comps = sorted(brackets, key=lambda c: (abs(c["x2"] - c["x1"]), min(c["x1"], c["x2"])))
+    placed = []
+    for c in comps:
+        lo, hi = sorted([int(round(c["x1"])), int(round(c["x2"]))])
+        lo = max(lo, 0); hi = min(hi, len(col_tops) - 1)
+        span_top = float(np.nanmax(col_tops[lo:hi + 1])) if hi >= lo else float(y_max)
+        y = span_top + (gap_pt + leg_pt) * dpp
+        a1, a2 = sorted([c["x1"], c["x2"]])
+        for b in placed:
+            b1, b2 = sorted([b["x1"], b["x2"]])
+            if not (a2 < b1 - 1e-9 or b2 < a1 - 1e-9):
+                step = (_label_ink_pt(b["text"]) + PRISM_BRACKET_CLEAR_PT + leg_pt) * step_mult
+                y = max(y, b["y_line"] + step * dpp)
+        placed.append({**c, "y_line": y, "leg": leg_pt * dpp, "dpp": dpp})
+    return placed
+
+
+class FigurePageView(ttk.Frame):
+    """GraphPad-style graph viewer (rebuilt from scratch).
+
+    How it works
+    ------------
+    The figure is drawn OFF-SCREEN with matplotlib's Agg renderer at
+    dpi = screen-ppi x zoom and shown as a picture of a white page on a
+    grey desk.  Nothing on screen can resize the figure, so the page keeps
+    the exact physical size the plot code gave it (fixed axis lengths,
+    1 pt lines, brackets in points), at every zoom level, and the saved
+    file is identical to what you see.
+
+    Controls
+    --------
+    Mouse wheel (or Ctrl+wheel) : zoom in/out around the cursor
+    Shift+wheel                 : scroll sideways
+    Drag (left/middle button)   : move the page
+    Double-click                : fit page to window
+    Toolbar                     : -  zoom box  +  Fit  100%  Save
+    Keyboard                    : Ctrl + / Ctrl - / Ctrl 0 (fit) / Ctrl 1 (100%)
+    100 % = real printed size on a correctly calibrated screen.
+    """
+
+    ZOOM_PRESETS = ("Fit page", "25%", "50%", "75%", "100%", "125%", "150%",
+                    "200%", "300%", "400%", "600%", "800%")
+    MIN_ZOOM = 0.25
+    MAX_ZOOM = 8.0
+    MAX_SIDE_PX = 7000          # largest picture we ever render
+    MAX_AREA_PX = 30_000_000
+    DESK = "#DADCE3"
+    MARGIN = 22                 # desk around the page, px
+    WHEEL_STEP = 1.12           # zoom factor per wheel notch
+
+    def __init__(self, master, fig):
+        super().__init__(master)
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        self.fig = fig
+        # Put back the size the plot code chose (a pop-up window may have
+        # resized the figure before it reached us).
+        size = getattr(fig, "_prism_size", None)
+        if size:
+            fig.set_size_inches(size[0], size[1], forward=False)
+        self.w_in, self.h_in = [float(v) for v in fig.get_size_inches()]
+        self._base_dpi = float(fig.get_dpi())
+        # Own off-screen canvas: no Tk widget is attached to the figure.
+        self.canvas = FigureCanvasAgg(fig)
+
+        self.mode = "fit"           # "fit" or "manual"
+        self.zoom = 1.0
+        self._photo = None
+        self._photo_zoom = None
+        self._origin = (0, 0)       # top-left of the page on the scroll canvas
+        self._scale = 96.0          # displayed pixels per inch
+        self._job = None
+        self._anchor = None
+        self._resize_job = None
+
+        self._build_toolbar()
+        self._build_desk()
+        self._bind_events()
+
+    # ------------------------------------------------------------ UI
+    def _build_toolbar(self):
+        bar = ttk.Frame(self, padding=(6, 4))
+        bar.pack(side="top", fill="x")
+
+        def btn(text, cmd, width=3):
+            b = ttk.Button(bar, text=text, command=cmd, width=width)
+            b.pack(side="left", padx=1)
+            return b
+
+        btn("-", lambda: self.step_zoom(-1))
+        self._zoom_var = tk.StringVar(value="Fit page")
+        self._zoom_box = ttk.Combobox(bar, textvariable=self._zoom_var,
+                                      values=self.ZOOM_PRESETS, width=12)
+        self._zoom_box.pack(side="left", padx=2)
+        self._zoom_box.bind("<<ComboboxSelected>>", self._on_zoom_box)
+        self._zoom_box.bind("<Return>", self._on_zoom_box)
+        self._zoom_box.bind("<KP_Enter>", self._on_zoom_box)
+        btn("+", lambda: self.step_zoom(+1))
+        btn("Fit", self.fit, width=4)
+        btn("100%", lambda: self.set_zoom(1.0), width=5)
+        ttk.Label(bar, text="   Wheel: zoom  |  Drag: move  |  Double-click: fit",
+                  foreground="#8C8EA3").pack(side="left", padx=6)
+        ttk.Button(bar, text="Save graph...", command=self.save).pack(side="right", padx=2)
+        cm_w, cm_h = self.w_in * 2.54, self.h_in * 2.54
+        ttk.Label(bar, text=f"Page {cm_w:.1f} x {cm_h:.1f} cm",
+                  foreground="#8C8EA3").pack(side="right", padx=8)
+
+    def _build_desk(self):
+        body = tk.Frame(self, bg=self.DESK, highlightthickness=0, bd=0)
+        body.pack(side="top", fill="both", expand=True)
+        sc = tk.Canvas(body, bg=self.DESK, highlightthickness=0, bd=0,
+                       xscrollincrement=1, yscrollincrement=1, takefocus=1)
+        self.vbar = ttk.Scrollbar(body, orient="vertical", command=sc.yview)
+        self.hbar = ttk.Scrollbar(body, orient="horizontal", command=sc.xview)
+        sc.configure(yscrollcommand=self.vbar.set, xscrollcommand=self.hbar.set)
+        sc.grid(row=0, column=0, sticky="nsew")
+        self.vbar.grid(row=0, column=1, sticky="ns")
+        self.hbar.grid(row=1, column=0, sticky="we")
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+        self.sc = sc
+        self._shadow = sc.create_rectangle(0, 0, 0, 0, fill="#B4B7C3", outline="")
+        self._paper = sc.create_rectangle(0, 0, 0, 0, fill="#FFFFFF", outline="#A3A6B2")
+        self._img = sc.create_image(0, 0, anchor="nw")
+
+    def _bind_events(self):
+        sc = self.sc
+        sc.bind("<MouseWheel>", self._on_wheel)
+        sc.bind("<Button-4>", lambda e: self._on_wheel(e, +1))
+        sc.bind("<Button-5>", lambda e: self._on_wheel(e, -1))
+        sc.bind("<Shift-Button-4>", lambda e: self._scroll_x(-1))
+        sc.bind("<Shift-Button-5>", lambda e: self._scroll_x(+1))
+        for b in ("1", "2"):
+            sc.bind(f"<ButtonPress-{b}>", self._on_press)
+            sc.bind(f"<B{b}-Motion>", self._on_drag)
+            sc.bind(f"<ButtonRelease-{b}>", self._on_release)
+        sc.bind("<Double-Button-1>", lambda e: self.fit())
+        sc.bind("<Enter>", lambda e: sc.focus_set())
+        for seq, fn in (("<Control-plus>", lambda e: self.step_zoom(+1)),
+                        ("<Control-equal>", lambda e: self.step_zoom(+1)),
+                        ("<Control-KP_Add>", lambda e: self.step_zoom(+1)),
+                        ("<Control-minus>", lambda e: self.step_zoom(-1)),
+                        ("<Control-KP_Subtract>", lambda e: self.step_zoom(-1)),
+                        ("<Control-Key-0>", lambda e: self.fit()),
+                        ("<Control-Key-1>", lambda e: self.set_zoom(1.0)),
+                        ("<Left>", lambda e: self._scroll_x(-1)),
+                        ("<Right>", lambda e: self._scroll_x(+1)),
+                        ("<Up>", lambda e: self._scroll_y(-1)),
+                        ("<Down>", lambda e: self._scroll_y(+1))):
+            sc.bind(seq, fn)
+        sc.bind("<Configure>", self._on_resize)
+
+    # ------------------------------------------------------------ geometry
+    def _ppi(self):
+        try:
+            v = float(self.sc.winfo_fpixels("1i"))
+            return v if v > 10 else 96.0
+        except Exception:
+            return 96.0
+
+    def _zoom_limits(self):
+        ppi = self._ppi()
+        side = self.MAX_SIDE_PX / (max(self.w_in, self.h_in) * ppi)
+        area = (self.MAX_AREA_PX / (self.w_in * self.h_in)) ** 0.5 / ppi
+        return self.MIN_ZOOM, max(self.MIN_ZOOM, min(self.MAX_ZOOM, side, area))
+
+    def _clamp(self, z):
+        lo, hi = self._zoom_limits()
+        return max(lo, min(hi, float(z)))
+
+    def _viewport(self):
+        return max(1, self.sc.winfo_width()), max(1, self.sc.winfo_height())
+
+    def _fit_zoom(self):
+        vw, vh = self._viewport()
+        ppi = self._ppi()
+        m = 2 * self.MARGIN
+        z = min((vw - m) / (self.w_in * ppi), (vh - m) / (self.h_in * ppi))
+        return self._clamp(z)
+
+    # ------------------------------------------------------------ rendering
+    def _render_photo(self, zoom):
+        """Draw the figure off-screen at this zoom and return a PhotoImage."""
+        from PIL import Image, ImageTk
+        fig = self.fig
+        dpi = self._ppi() * zoom
+        old_dpi = fig.get_dpi()
+        try:
+            fig.set_dpi(dpi)
+            fig.set_size_inches(self.w_in, self.h_in, forward=False)
+            self.canvas.draw()
+            arr = np.asarray(self.canvas.buffer_rgba())
+            img = Image.fromarray(arr, "RGBA").convert("RGB")
+        finally:
+            fig.set_dpi(old_dpi)
+            fig.set_size_inches(self.w_in, self.h_in, forward=False)
+        return ImageTk.PhotoImage(img, master=self.sc)
+
+    def _apply(self, anchor=None):
+        """Show the page at self.zoom. anchor=(x, y) in viewport pixels keeps
+        the point of the graph under the cursor in place while zooming."""
+        sc = self.sc
+        if anchor is not None:
+            ax_, ay_ = anchor
+            ox, oy = self._origin
+            fx = (sc.canvasx(ax_) - ox) / self._scale      # inches on the page
+            fy = (sc.canvasy(ay_) - oy) / self._scale
+        if self._photo is None or self._photo_zoom != self.zoom:
+            try:
+                self._photo = self._render_photo(self.zoom)
+                self._photo_zoom = self.zoom
+            except Exception:
+                traceback.print_exc()
+                return
+        pw, ph = self._photo.width(), self._photo.height()
+        vw, vh = self._viewport()
+        rw, rh = max(vw, pw + 2 * self.MARGIN), max(vh, ph + 2 * self.MARGIN)
+        ox, oy = (rw - pw) // 2, (rh - ph) // 2
+        sc.itemconfigure(self._img, image=self._photo)
+        sc.coords(self._img, ox, oy)
+        sc.coords(self._paper, ox - 1, oy - 1, ox + pw, oy + ph)
+        sc.coords(self._shadow, ox + 3, oy + 3, ox + pw + 4, oy + ph + 4)
+        sc.configure(scrollregion=(0, 0, rw, rh))
+        self._origin = (ox, oy)
+        self._last_vp = (vw, vh)
+        self._scale = self._ppi() * self.zoom
+        if anchor is not None:
+            sc.xview_moveto(max(0.0, (ox + fx * self._scale - ax_) / rw))
+            sc.yview_moveto(max(0.0, (oy + fy * self._scale - ay_) / rh))
+        elif self.mode == "fit":
+            sc.xview_moveto(0.0)
+            sc.yview_moveto(0.0)
+        self._update_zoom_label()
+
+    def _update_zoom_label(self):
+        pct = f"{self.zoom * 100:.0f}%"
+        self._zoom_var.set(f"Fit ({pct})" if self.mode == "fit" else pct)
+
+    def _schedule(self, anchor=None, delay=35):
+        """Coalesce fast wheel notches into one re-render."""
+        if anchor is not None:
+            self._anchor = anchor
+        if self._job is not None:
+            try:
+                self.after_cancel(self._job)
+            except Exception:
+                pass
+        def run():
+            self._job = None
+            a, self._anchor = self._anchor, None
+            self._apply(a)
+        self._job = self.after(delay, run)
+
+    # ------------------------------------------------------------ zoom API
+    def fit(self):
+        self.mode = "fit"
+        self.zoom = self._fit_zoom()
+        self._apply()
+
+    def set_zoom(self, z, anchor=None):
+        self.mode = "manual"
+        self.zoom = self._clamp(z)
+        self._apply(anchor)
+
+    def step_zoom(self, direction):
+        steps = [0.25, 0.33, 0.50, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0,
+                 3.0, 4.0, 6.0, 8.0]
+        z = self.zoom
+        if direction > 0:
+            nxt = [s for s in steps if s > z * 1.01]
+            z = nxt[0] if nxt else steps[-1]
+        else:
+            prv = [s for s in steps if s < z * 0.99]
+            z = prv[-1] if prv else steps[0]
+        vw, vh = self._viewport()
+        self.set_zoom(z, anchor=(vw / 2, vh / 2))
+
+    # ------------------------------------------------------------ events
+    def _on_zoom_box(self, _e=None):
+        s = self._zoom_var.get().strip().lower()
+        if s.startswith("fit"):
+            self.fit()
+            return "break"
+        try:
+            val = float(s.replace("%", "").strip())
+        except ValueError:
+            self._update_zoom_label()
+            return "break"
+        vw, vh = self._viewport()
+        self.set_zoom(val / 100.0, anchor=(vw / 2, vh / 2))
+        self.sc.focus_set()
+        return "break"
+
+    def _on_wheel(self, e, linux_dir=None):
+        d = linux_dir if linux_dir is not None else (1 if e.delta > 0 else -1)
+        if linux_dir is None and (e.state & 0x0001):     # Shift: sideways
+            self._scroll_x(-d)
+            return "break"
+        self.mode = "manual"
+        self.zoom = self._clamp(self.zoom * (self.WHEEL_STEP ** d))
+        self._update_zoom_label()
+        self._schedule(anchor=(e.x, e.y))
+        return "break"
+
+    def _scroll_x(self, d):
+        self.sc.xview_scroll(int(d * 40), "units")
+        return "break"
+
+    def _scroll_y(self, d):
+        self.sc.yview_scroll(int(d * 40), "units")
+        return "break"
+
+    def _on_press(self, e):
+        self.sc.focus_set()
+        self.sc.scan_mark(e.x, e.y)
+        self.sc.configure(cursor="fleur")
+
+    def _on_drag(self, e):
+        self.sc.scan_dragto(e.x, e.y, gain=1)
+
+    def _on_release(self, _e):
+        self.sc.configure(cursor="")
+
+    def _on_resize(self, _e=None):
+        if self._resize_job is not None:
+            try:
+                self.after_cancel(self._resize_job)
+            except Exception:
+                pass
+        def run():
+            self._resize_job = None
+            vp = self._viewport()
+            # Switching tabs fires <Configure> without a real size change;
+            # re-rendering the figure then is wasted work, so skip it.
+            if self._photo is not None and vp == getattr(self, "_last_vp", None):
+                return
+            if vp[0] < 20 or vp[1] < 20:
+                return               # hidden tab: render when it is shown
+            if self.mode == "fit":
+                self.fit()
+            else:
+                self._apply()
+        self._resize_job = self.after(50, run)
+
+    # ------------------------------------------------------------ export
+    def save(self):
+        from tkinter import filedialog, messagebox
+        from matplotlib.transforms import Bbox
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Save graph", defaultextension=".png",
+            filetypes=[("PNG image (300 dpi)", "*.png"),
+                       ("TIFF image (300 dpi)", "*.tif *.tiff"),
+                       ("PDF", "*.pdf"), ("SVG", "*.svg"), ("EPS", "*.eps"),
+                       ("JPEG image (300 dpi)", "*.jpg *.jpeg")])
+        if not path:
+            return
+        ext = os.path.splitext(path)[1].lower()
+        kw = {"dpi": 300, "facecolor": "white"}
+        if getattr(self.fig, "_prism_fixed", False):
+            # exact page, same as on screen
+            kw["bbox_inches"] = Bbox.from_bounds(0, 0, self.w_in, self.h_in)
+        else:
+            kw["bbox_inches"] = "tight"
+            kw["pad_inches"] = 0.04
+        if ext in (".tif", ".tiff"):
+            kw["pil_kwargs"] = {"compression": "tiff_lzw"}
+        try:
+            self.fig.savefig(path, **kw)
+        except Exception as ex:
+            messagebox.showerror("Save graph", f"Could not save the graph:\n{ex}", parent=self)
+        finally:
+            self.fig.set_size_inches(self.w_in, self.h_in, forward=False)
+
+    # kept for older callers
+    def _save(self):
+        self.save()
+
+
 class ResultsPanel(ttk.Frame):
     """Right-hand notebook that embeds tables and matplotlib figures."""
 
-    def __init__(self, master):
+    def __init__(self, master, show_header=True, welcome=None):
         super().__init__(master, padding=(6, 6))
-        header = ttk.Frame(self)
-        header.pack(fill="x")
-        ttk.Label(header, text="Results",
-                  font=("TkDefaultFont", 11, "bold")).pack(side="left")
-        ttk.Button(header, text="Clear all", command=self.clear
-                   ).pack(side="right")
-        ttk.Button(header, text="Close current", command=self.close_current
-                   ).pack(side="right", padx=(0, 6))
+        self._welcome_text = welcome or "Run an analysis \u2014 tables and figures appear here as tabs."
+        if show_header:
+            header = ttk.Frame(self)
+            header.pack(fill="x")
+            ttk.Label(header, text="Results",
+                      font=("TkDefaultFont", 11, "bold")).pack(side="left")
+            ttk.Button(header, text="Clear all", command=self.clear
+                       ).pack(side="right")
+            ttk.Button(header, text="Close current", command=self.close_current
+                       ).pack(side="right", padx=(0, 6))
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, pady=(6, 0))
         self._empty = None
@@ -1152,7 +2273,7 @@ class ResultsPanel(ttk.Frame):
     def _show_welcome(self):
         self._empty = ttk.Label(
             self.nb,
-            text="Run an analysis — tables and figures appear here as tabs.",
+            text=self._welcome_text,
             padding=24, anchor="center", justify="center",
         )
         self.nb.add(self._empty, text="Welcome")
@@ -1166,8 +2287,33 @@ class ResultsPanel(ttk.Frame):
             self._empty = None
 
     def clear(self):
+        # Remember how the user was looking at the plot (zoom + scroll) so a
+        # live re-draw keeps the same view instead of jumping back to Fit.
+        self._kept_view = None
         for t in list(self.nb.tabs()):
+            try:
+                w = self.nb.nametowidget(t)
+            except Exception:
+                w = None
+            if self._kept_view is None and isinstance(w, FigurePageView):
+                try:
+                    self._kept_view = {"mode": w.mode, "zoom": w.zoom,
+                                       "x": w.sc.xview()[0], "y": w.sc.yview()[0]}
+                except Exception:
+                    self._kept_view = None
             self.nb.forget(t)
+            if w is not None and w is not self._empty:
+                fig = getattr(w, "_fig", None)
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+                if fig is not None:
+                    try:
+                        plt.close(fig)
+                    except Exception:
+                        pass
+        self._fig_counter = 0
         self._show_welcome()
 
     def close_current(self):
@@ -1231,51 +2377,107 @@ class ResultsPanel(ttk.Frame):
         frame.columnconfigure(0, weight=1)
         self._add_tab(frame, title)
 
+    def _fallback_fig_title(self):
+        fn = getattr(self, "fig_title_fn", None)
+        if fn is not None:
+            try:
+                t = fn()
+                if t:
+                    return t
+            except Exception:
+                pass
+        return f"Figure {self._fig_counter}"
+
     def add_figure(self, fig, title=None):
         self._fig_counter += 1
         if not title:
             try:
                 title = (fig._suptitle.get_text() if fig._suptitle else "") \
                         or (fig.axes[0].get_title() if fig.axes else "") \
-                        or f"Figure {self._fig_counter}"
+                        or self._fallback_fig_title()
             except Exception:
-                title = f"Figure {self._fig_counter}"
-        frame = ttk.Frame(self.nb)
-        canvas = FigureCanvasTkAgg(fig, master=frame)
+                title = self._fallback_fig_title()
         # Polish to Prism/GraphPad-style look before drawing
         try:
             _prettify_figure(fig)
         except Exception:
             pass
-        # Use constrained_layout so labels/titles fit the Tk canvas at any size,
-        # and re-apply on container resize. Zoom/pan only change axis limits,
-        # so axes positions stay stable while the graph keeps its scale.
-        # Run layout ONCE, then freeze so pan/zoom cannot shift axes and
-        # push bars away from their axis (_attach_pan_zoom also disables it).
-        try:
-            fig.tight_layout(pad=0.5)
-        except Exception:
-            pass
-        canvas.draw()
-        def _on_resize(event, _f=fig, _c=canvas):
+        # Figures that were not laid out with fixed Prism geometry get one
+        # tight layout pass; after that the page size never changes again.
+        if not getattr(fig, "_prism_fixed", False):
             try:
-                _f.canvas.draw_idle()
+                fig.tight_layout(pad=0.5)
             except Exception:
                 pass
-        canvas.get_tk_widget().bind("<Configure>", _on_resize, add="+")
-        toolbar = NavigationToolbar2Tk(canvas, frame, pack_toolbar=False)
-        toolbar.update()
-        toolbar.pack(side="bottom", fill="x")
-        canvas.get_tk_widget().pack(side="top", fill="both", expand=True)
-        # Cursor-anchored scroll zoom + Shift/middle drag pan + dbl-click reset
-        try:
-            _attach_pan_zoom(canvas, fig)
-        except Exception:
-            pass
-        frame._fig = fig
-        frame._canvas = canvas
-        frame._toolbar = toolbar
-        self._add_tab(frame, title)
+            try:
+                fig.set_layout_engine("none")
+            except Exception:
+                pass
+        # GraphPad-style page view: zoom magnifies the whole page around the
+        # cursor, drag moves it, double-click fits. Axis ranges never change.
+        view = FigurePageView(self.nb, fig)
+        view._fig = fig
+        view._canvas = view.canvas
+        view._toolbar = None
+        self._add_tab(view, title)
+        kept = getattr(self, "_kept_view", None)
+        self._kept_view = None
+        # first fit happens once the tab has its real size
+        def _first_view():
+            view.fit()
+            if kept and kept.get("mode") == "manual":
+                try:
+                    view.set_zoom(kept["zoom"])
+                    view.update_idletasks()
+                    view.sc.xview_moveto(kept["x"])
+                    view.sc.yview_moveto(kept["y"])
+                except Exception:
+                    traceback.print_exc()
+        view.after_idle(_first_view)
+
+
+class _ResultsRouter:
+    """Figures go to the Plot tab, tables and text to the Results tab."""
+
+    def __init__(self, plots, tables):
+        self.plots, self.tables = plots, tables
+        self.on_activity = None
+
+    def add_figure(self, fig, title=None):
+        self.plots.add_figure(fig, title)
+
+    def add_dataframe(self, df, title):
+        self.tables.add_dataframe(df, title)
+
+    def add_rows(self, rows, title):
+        self.tables.add_rows(rows, title)
+
+    def add_text(self, text, title):
+        self.tables.add_text(text, title)
+
+    def clear(self):
+        self.plots.clear()
+        self.tables.clear()
+
+
+class _Tee:
+    def __init__(self, *streams):
+        self.streams = [x for x in streams if x is not None]
+
+    def write(self, data):
+        for st in self.streams:
+            try:
+                st.write(data)
+            except Exception:
+                pass
+        return len(data)
+
+    def flush(self):
+        for st in self.streams:
+            try:
+                st.flush()
+            except Exception:
+                pass
 
 
 def _embed_pending_figures():
@@ -1470,8 +2672,7 @@ def tuple_to_hex(rgb) -> str:
     r, g, b = [int(255*x) for x in rgb[:3]] 
     return f"#{r:02X}{g:02X}{b:02X}" 
 def assign_colors(categories: List[str], base_colors: Dict[str, str]) -> Dict[str, str]: 
-    palette = plt.get_cmap("tab10") 
-    return {cat: base_colors.get(cat, tuple_to_hex(palette(i % 10))) for i, cat in enumerate(categories)} 
+    return {cat: base_colors.get(cat, PRISM_PALETTE[i % len(PRISM_PALETTE)]) for i, cat in enumerate(categories)} 
 def ensure_colors_for_keys(keys: List[str], colors: Dict[str, str]) -> Dict[str, str]: 
     out = {k: v for k, v in (colors or {}).items() 
            if k in keys and isinstance(v, str) and v.startswith("#") and len(v) in (4,7)} 
@@ -1542,11 +2743,10 @@ def diagnostics(data: Dict[str, List[float]]) -> Tuple[Dict[str, Tuple[Optional[
         levene = (None, None) 
     return shapiro, levene 
 def format_p_label(p: float) -> str: 
-    if p < 0.0001: return "p<0.0001" 
-    if p < 0.001: return "p<0.001" 
-    if p < 0.01: return "p<0.01" 
-    s = f"{p:.2f}".rstrip('0').rstrip('.') 
-    return f"p={s}" 
+    # GraphPad style: exact P to four decimals, floor at P<0.0001
+    if p < 0.0001: return "P<0.0001" 
+    if p >= 0.9999: return "P>0.9999" 
+    return f"P={p:.4f}" 
 def format_sig_marker(p: float, mode: str = "p-value") -> str: 
     try: 
         p = float(p) 
@@ -1557,7 +2757,7 @@ def format_sig_marker(p: float, mode: str = "p-value") -> str:
         if p < 0.001: return "***" 
         if p < 0.01: return "**" 
         if p < 0.05: return "*" 
-        return "" 
+        return "ns" 
     return format_p_label(p) 
 def compute_descriptives(data: Dict[str, List[float]], ci_level: float = 0.95) -> pd.DataFrame: 
     rows = [] 
@@ -2135,7 +3335,7 @@ def build_group_x(categories: List[str], df: pd.DataFrame, x_col: Optional[str])
     if not x_col or x_col not in df.columns: 
         return np.arange(len(categories), dtype=float) 
     col = df[x_col] 
-    if not np.issubdtype(col.dropna().infer_objects().dtype, np.number): 
+    if not pd.api.types.is_numeric_dtype(col.dropna().infer_objects()): 
         return np.arange(len(categories), dtype=float) 
     xs = [] 
     for g in categories: 
@@ -2150,23 +3350,35 @@ def plot_box(ax, categories, data, colors):
     import numpy as np 
     vals = [np.asarray(data[c], dtype=float) for c in categories] 
     pos = np.arange(len(categories), dtype=float) # 0-based alignment 
+    _lw = float(plt.rcParams.get("axes.linewidth", 1.5))
+    # Prism default box & whiskers: min to max, black lines, pastel box
     bp = ax.boxplot( 
         vals, 
         positions=pos, 
         patch_artist=True, 
-        labels=None 
+        widths=0.55,
+        whis=(0, 100),
+        showfliers=False,
+        boxprops=dict(linewidth=bar_outline(PRISM_INK, _lw)[1], edgecolor=bar_outline(PRISM_INK, _lw)[0]),
+        whiskerprops=dict(linewidth=_lw, color=PRISM_INK),
+        capprops=dict(linewidth=_lw, color=PRISM_INK),
+        medianprops=dict(linewidth=_lw + 0.5, color=PRISM_INK),
     ) 
     for patch, cat in zip(bp['boxes'], categories): 
-        patch.set_facecolor(colors.get(cat, "#999999")) 
-        patch.set_alpha(0.75) 
-        patch.set_edgecolor("#444444") 
-    for artist in bp.get('whiskers', []) + bp.get('caps', []) + bp.get('medians', []): 
-        artist.set_color("#444444") 
+        patch.set_facecolor(prism_fill(colors.get(cat, "#999999"))) 
+        _be, _bw = bar_outline(PRISM_INK, _lw, cat)
+        patch.set_edgecolor(_be)
+        patch.set_linewidth(_bw)
+    for i, cat in enumerate(categories):
+        if len(vals[i]):
+            offs = prism_swarm_offsets(vals[i], 0.09, max(1e-9, (np.nanmax(np.concatenate([v for v in vals if len(v)])) or 1) * 0.035), 0.22)
+            _pe, _pw = point_outline(PRISM_INK, 0.7, cat)
+            ax.scatter(pos[i] + offs, vals[i], s=22, color=POINT_COLORS.get(cat, colors.get(cat, "#999999")),
+                       edgecolors=_pe, linewidths=_pw, zorder=3, clip_on=False)
     # Pin x-axis 
-    ax.set_xlim(-0.5, len(categories) - 0.5) 
+    ax.set_xlim(-0.6, len(categories) - 0.4) 
     ax.margins(x=0) 
-    ax.set_xticks(pos) 
-    ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
+    prism_xticklabels(ax, categories, pos) 
     ax.autoscale(enable=False, axis="x") 
     return ax 
 def plot_violin(ax, categories, data, colors): 
@@ -2181,30 +3393,53 @@ def plot_violin(ax, categories, data, colors):
         showmedians=True, 
         showextrema=True 
     ) 
+    _lw = float(plt.rcParams.get("axes.linewidth", 1.5))
     for i, body in enumerate(v['bodies']): 
-        body.set_facecolor(colors.get(categories[i], "#999999")) 
-        body.set_alpha(0.75) 
-        body.set_edgecolor("#444444") 
-    for k in ("cmins", "cmaxes", "cbars", "cmedians"): 
+        body.set_facecolor(prism_fill(colors.get(categories[i], "#999999"))) 
+        body.set_alpha(1.0) 
+        _be, _bw = bar_outline(PRISM_INK, _lw, categories[i])
+        body.set_edgecolor(_be) 
+        body.set_linewidth(_bw)
+    for k in ("cmins", "cmaxes", "cbars"): 
         if k in v: 
-            v[k].set_color("#444444") 
-    ax.set_xlim(-0.5, len(categories) - 0.5) 
+            v[k].set_visible(False)
+    if "cmedians" in v:
+        v["cmedians"].set_visible(False)
+    # Prism violin: dashed median, dotted quartiles
+    for i, arr in enumerate(vals):
+        if len(arr) == 0:
+            continue
+        q1, med, q3 = np.percentile(arr, [25, 50, 75])
+        for yv, ls, lw in ((med, (0, (4, 2)), _lw), (q1, (0, (1, 1.5)), _lw * 0.9), (q3, (0, (1, 1.5)), _lw * 0.9)):
+            ax.plot([pos[i] - 0.18, pos[i] + 0.18], [yv, yv], color=PRISM_INK, lw=lw, ls=ls, zorder=3)
+    ax.set_xlim(-0.6, len(categories) - 0.4) 
     ax.margins(x=0) 
-    ax.set_xticks(pos) 
-    ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
+    prism_xticklabels(ax, categories, pos) 
     ax.autoscale(enable=False, axis="x") 
     return ax 
 def plot_strip(ax, categories, data, colors, jitter=0.08): 
-    rng = np.random.default_rng(42) 
+    """Prism 'scatter dot plot': beeswarm dots, black mean line and SEM."""
     x = np.arange(len(categories)) 
+    _lw = float(plt.rcParams.get("axes.linewidth", 1.5))
+    allv = np.concatenate([np.asarray(data[c], dtype=float) for c in categories if len(data[c])]) if categories else np.array([1.0])
+    _span = float(np.nanmax(allv) - min(0.0, float(np.nanmin(allv)))) or 1.0
     for i, cat in enumerate(categories): 
         y = np.asarray(data[cat], dtype=float) 
-        xj = x[i] + rng.normal(0, jitter, size=len(y)) 
+        y = y[np.isfinite(y)]
+        if y.size == 0:
+            continue
+        offs = prism_swarm_offsets(y, 0.10, _span * 0.035, 0.28)
         pc = POINT_COLORS.get(cat, colors.get(cat, "#999999"))
-        ax.scatter(xj, y, s=28, color=pc,
-                   edgecolor=pc, linewidths=0.6, alpha=1.0, zorder=3) 
-    ax.set_xticks(x) 
-    ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
+        _pe, _pw = point_outline(PRISM_INK, 0.8, cat)
+        ax.scatter(x[i] + offs, y, s=32, color=pc,
+                   edgecolors=_pe, linewidths=_pw, alpha=1.0, zorder=3, clip_on=False) 
+        m = float(np.mean(y))
+        sem = float(np.std(y, ddof=1) / np.sqrt(len(y))) if len(y) > 1 else 0.0
+        ax.plot([x[i] - 0.25, x[i] + 0.25], [m, m], color=ERROR_COLORS.get(cat, PRISM_INK), lw=_lw + 0.5, zorder=4)
+        ax.errorbar(x[i], m, yerr=sem, fmt="none", ecolor=ERROR_COLORS.get(cat, PRISM_INK),
+                    elinewidth=_lw, capsize=7, capthick=_lw, zorder=4)
+    ax.set_xlim(-0.6, len(categories) - 0.4)
+    prism_xticklabels(ax, categories, x) 
     return ax 
 
 def _set_hardcoded_bar_gap(ax, x_positions, bar_width=0.70):
@@ -2212,7 +3447,7 @@ def _set_hardcoded_bar_gap(ax, x_positions, bar_width=0.70):
     x_positions = np.asarray(x_positions, dtype=float)
     if len(x_positions) == 0:
         return
-    hardcoded_gap = 0.08  # exact gap from y-axis to closest bar edge, in x-axis units
+    hardcoded_gap = 0.25  # Prism-like air between the y-axis and the first column
     half_width = float(bar_width) / 2.0
     ax.set_xlim(float(x_positions[0]) - half_width - hardcoded_gap,
                 float(x_positions[-1]) + half_width + hardcoded_gap)
@@ -2224,9 +3459,10 @@ def plot_mean_ci(ax, categories, means, ci_half, colors, bar=False, line=False, 
     bar_width = 0.70
     if bar: 
         for i, cat in enumerate(categories): 
+            _be, _bw = bar_outline(EDGE_COLORS.get(cat, "#444444"), 0, cat)
             ax.bar(x[i], means[i], width=bar_width, color=colors.get(cat, "#999999"),
-                   edgecolor=EDGE_COLORS.get(cat, "#444444"),
-                   linewidth=0,
+                   edgecolor=_be,
+                   linewidth=_bw,
                    hatch=clean_hatch(HATCHES.get(cat, "")), alpha=0.80, zorder=1) 
         for i, cat in enumerate(categories):
             ax.errorbar(x[i], means[i], yerr=ci_half[i], fmt="None",
@@ -2238,21 +3474,25 @@ def plot_mean_ci(ax, categories, means, ci_half, colors, bar=False, line=False, 
         for i, cat in enumerate(categories):
             ax.plot(x[i], means[i], marker="o",
                     color=POINT_COLORS.get(cat, "#333333"),
-                    markeredgecolor=POINT_COLORS.get(cat, "#333333"),
+                    markeredgecolor=point_outline(POINT_COLORS.get(cat, "#333333"), 1.0, cat)[0],
+                    markeredgewidth=point_outline(POINT_COLORS.get(cat, "#333333"), 1.0, cat)[1],
                     zorder=3)
             ax.errorbar(x[i], means[i], yerr=ci_half[i], fmt="None",
                         ecolor=ERROR_COLORS.get(cat, "#333333"),
                         elinewidth=1.2, capsize=5, capthick=1.2, zorder=2,
                         label=(ci_label if i == 0 else None))
     else: 
+        _lw = float(plt.rcParams.get("axes.linewidth", 1.5))
         for i, cat in enumerate(categories):
             ax.errorbar(x[i], means[i], yerr=ci_half[i], fmt="o",
-                        color=POINT_COLORS.get(cat, "#333333"),
-                        ecolor=ERROR_COLORS.get(cat, "black"),
-                        elinewidth=1.5, capsize=6, capthick=1.5, zorder=3,
+                        color=POINT_COLORS.get(cat, colors.get(cat, "#333333")),
+                        markeredgecolor=point_outline(PRISM_INK, 0.9, cat)[0],
+                        markeredgewidth=point_outline(PRISM_INK, 0.9, cat)[1], markersize=8,
+                        ecolor=ERROR_COLORS.get(cat, PRISM_INK),
+                        elinewidth=_lw, capsize=7, capthick=_lw, zorder=3,
                         label=(ci_label if i == 0 else None))
-    ax.set_xticks(x) 
-    ax.set_xticklabels(categories, rotation=45, ha="right", fontsize=8) 
+        ax.set_xlim(-0.6, len(categories) - 0.4)
+    prism_xticklabels(ax, categories, x) 
     if bar:
         _set_hardcoded_bar_gap(ax, x, bar_width)
     return ax 
@@ -2307,12 +3547,13 @@ def plot_multi_lines(ax, x_vec: np.ndarray, categories: List[str], series_means:
                 color=col,
                 marker=marker,
                 markerfacecolor=pt_col,
-                markeredgecolor=pt_col,
-                markersize=6.5,
-                linewidth=1.4,
+                markeredgecolor=point_outline(PRISM_INK, 0.9, series)[0],
+                markeredgewidth=point_outline(PRISM_INK, 0.9, series)[1],
+                markersize=7.5,
+                linewidth=1.6,
                 capsize=4,
-                capthick=1.2,
-                elinewidth=1.2,
+                capthick=1.4,
+                elinewidth=1.4,
                 ecolor=ec_col,
                 clip_on=False,
                 zorder=3 + i
@@ -2322,9 +3563,10 @@ def plot_multi_lines(ax, x_vec: np.ndarray, categories: List[str], series_means:
                 x_positions, y,
                 marker=marker,
                 markerfacecolor=pt_col,
-                markeredgecolor=pt_col,
-                markersize=6.5,
-                lw=1.4,
+                markeredgecolor=point_outline(PRISM_INK, 0.9, series)[0],
+                markeredgewidth=point_outline(PRISM_INK, 0.9, series)[1],
+                markersize=7.5,
+                lw=1.6,
                 color=col,
                 label=str(series),
                 clip_on=False,
@@ -2521,6 +3763,17 @@ def draw_cross_graph_bracket(fig, ax1, ax2, x1, x2, y, text, line_h=0.02, style=
     fig.add_artist(line) 
     fig.text((fp1[0]+fp2[0])/2, fp1[1]+line_h, text, 
              ha='center', va='bottom', fontsize=8, color='black') 
+def _parse_lw_early(cfg, default=1.5):
+    for k in ("y_axis_linewidth", "axis_linewidth", "x_axis_linewidth"):
+        try:
+            v = float(str(cfg.get(k) or "").strip())
+            if v > 0:
+                return v
+        except Exception:
+            pass
+    return default
+
+
 def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_data: pd.DataFrame, result_hook=None): 
     """ 
     UPDATED: 
@@ -2555,19 +3808,19 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
         print("[Y-axis] Provided y_max <= y_min; ignoring custom limits.") 
         y_min_user = None; y_max_user = None 
     y_axis_label = cfg.get("y_label", "Value") or "Value" 
-    sig_marker_mode = (cfg.get("sig_marker_mode") or "p-value").strip() 
+    sig_marker_mode = (cfg.get("sig_marker_mode") or "asterisks").strip() 
     def _fs(v, d):
         try:
             f = float(str(v).strip());  return f if f > 0 else d
         except Exception:
             return d
-    _yls_fs = _fs(cfg.get("y_label_fontsize"), 15)
-    _ytk_fs = _fs(cfg.get("y_tick_fontsize"), 10)
+    _yls_fs = _fs(cfg.get("y_label_fontsize"), 14)
+    _ytk_fs = _fs(cfg.get("y_tick_fontsize"), 12)
     _ylabel_pad = _fs(cfg.get("y_label_pad"), 8)
-    _xls_fs = _fs(cfg.get("x_label_fontsize"), 12)
-    _xtk_fs = _fs(cfg.get("x_tick_fontsize"), 8)
-    _sig_fs = _fs(cfg.get("sig_fontsize"), 10)
-    base_gap_factor = _get_float(cfg["base_gap_factor"], 0.08) 
+    _xls_fs = _fs(cfg.get("x_label_fontsize"), 14)
+    _xtk_fs = _fs(cfg.get("x_tick_fontsize"), 12)
+    _sig_fs = _fs(cfg.get("sig_fontsize"), 12)
+    base_gap_factor = _get_float(cfg["base_gap_factor"], 0.06) 
     stack_step_factor= _get_float(cfg["stack_step_factor"], 0.09) 
     line_height_factor= _get_float(cfg["line_height_factor"],0.025) 
     collision_k = _get_float(cfg["collision_k"], 0.75) 
@@ -2612,6 +3865,24 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     for k, v in user_error_colors.items():
         if isinstance(v, str) and v.startswith("#") and len(v) in (4, 7):
             ERROR_COLORS[k] = v
+    OUTLINE["mode"] = (cfg.get("outline_mode") or "None").strip() or "None"
+    OUTLINE_COLORS.clear()
+    try:
+        _ocs = json.loads(cfg.get("outline_colors_json", "{}")) or {}
+        if isinstance(_ocs, dict):
+            for k, v in _ocs.items():
+                if isinstance(v, str) and v.startswith("#") and len(v) in (4, 7):
+                    OUTLINE_COLORS[k] = v
+    except Exception:
+        pass
+    _oc = (cfg.get("outline_color") or "#000000").strip()
+    OUTLINE["color"] = _oc if (_oc.startswith("#") and len(_oc) in (4, 7)) else "#000000"
+    try:
+        OUTLINE["width"] = max(0.0, float(str(cfg.get("outline_width") or "1").strip()))
+    except Exception:
+        OUTLINE["width"] = 1.0
+    OUTLINE["points"] = str(cfg.get("outline_points", "True")) == "True"
+    OUTLINE["bars"] = str(cfg.get("outline_bars", "True")) == "True"
     POINT_COLORS.clear()
     for k, v in user_point_colors.items():
         if isinstance(v, str) and v.startswith("#") and len(v) in (4, 7):
@@ -2832,7 +4103,6 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     # ===================== PLOTTING (uses categories_plot, data_plot, df_plot) ===================== 
     # If nothing selected and hide is on: show a blank note figure and exit 
     if len(categories_plot) == 0: 
-        plt.rcParams.update({"figure.dpi":160, "axes.spines.top":False, "axes.spines.right":False, "axes.linewidth":1.0}) 
         fig, ax = plt.subplots(figsize=(6.4, 3.6)) 
         ax.axis("off") 
         ax.text(0.5, 0.5, "No groups selected to plot", ha="center", va="center", fontsize=12) 
@@ -2858,7 +4128,8 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                 print(f"\n[Excel] Failed to finalize workbook: {e}") 
         _deliver_hook(pairwise_results) 
         return 
-    global_max = max([max(vals) for vals in data_plot.values()]) if any(len(v) for v in data_plot.values()) else 1.0 
+    _nonempty_vals = [max(vals) for vals in data_plot.values() if len(vals)]
+    global_max = max(_nonempty_vals) if _nonempty_vals else 1.0 
     base_gap = base_gap_factor * global_max 
     stack_step= stack_step_factor * global_max 
     line_h = line_height_factor* global_max 
@@ -2892,7 +4163,7 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                 base_gap, stack_step, line_h, all_tokens, require_sig, sig_marker_mode, collision_k, top_margin_factor, 
                 data_dict=data_plot 
             ) 
-        elif mode == "Custom…": 
+        elif mode in ("Custom…", "Custom"): 
             bracket_layout, required_ymax, _skipped = compute_brackets_from_selection( 
                 categories_plot, pairwise_results, alpha, x, bar_tops, 
                 base_gap, stack_step, line_h, selected_tokens, not include_nonsig_flag, sig_marker_mode, collision_k, top_margin_factor, 
@@ -2925,21 +4196,34 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
         tallest_bar = float(np.nanmax(bar_tops)) if len(bar_tops) else 1.0 
         # When significance brackets exist, expand y_max to accommodate them.
         # Otherwise keep headroom minimal (5%) so there is no large empty band at the top.
-        if bracket_layout:
-            _bracket_top = max(b["y"] for b in bracket_layout) + line_h * 3.0
-            y_max = max(tallest_bar * 1.1, required_ymax, _bracket_top)
-        else:
-            y_max = tallest_bar * 1.05
+        # Brackets are drawn ABOVE the axis in their own space (like Prism),
+        # so the data range is never stretched to make room for them.
+        try:
+            _err_top = float(np.nanmax(means + np.nan_to_num(sems))) if len(means) else tallest_bar
+        except Exception:
+            _err_top = tallest_bar
+        y_max = max(tallest_bar, _err_top) * 1.05
     legend_plot_types = {
         "Mean ± CI", "Line ± CI", "Area (quartiles stacked)",
         "Lines (series)", "Areas (series)", "Regression (series)",
         "Exponential regression (series)", "Regression (global)",
         "Exponential regression (global)"
     }
-    plt.rcParams.update({"figure.dpi":160, "axes.spines.top":False, "axes.spines.right":False, "axes.linewidth":1.0})
-    height_in = max(3.5, 3.2 + 0.28 * (0 if only_plot else max(0, min(len(bracket_layout), 20)))) 
-    base_w = max(3.5, 1.4 + 0.38 * len(categories_plot))
-    width_in = (base_w + 1.2) if ptype in legend_plot_types else base_w 
+    # Prism-proportioned graph: fixed physical size per column, so the
+    # graph keeps the same shape on screen and in the exported file.
+    # Keep the data part of the y-axis ~2.5 in tall (Prism default); the
+    # bracket space above it is added on top instead of squashing the data.
+    # Fixed physical axes size (Prism keeps axis lengths constant; the page
+    # grows around them for labels, legends and significance brackets).
+    _cat_types = {"Bar + scatter", "Boxplot", "Violin", "Strip", "Mean \u00b1 CI"}
+    _AX_H = PRISM_AXIS_H_IN
+    if ptype == "Pie chart":
+        _AX_W = _AX_H
+    elif ptype in _cat_types:
+        _AX_W = max(1.0, PRISM_COL_W_IN * (len(categories_plot) + 0.4))
+    else:
+        _AX_W = max(2.6, PRISM_COL_W_IN * len(categories_plot))
+    width_in, height_in = _AX_W + 1.6, _AX_H + 1.4   # provisional; final size set at the end
     cross_graph = (cfg.get("cross_graph_brackets","False").lower() == "true") 
     if cross_graph: 
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(width_in*2, height_in)) 
@@ -2947,32 +4231,7 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
     else: 
         fig, ax = plt.subplots(figsize=(width_in, height_in)) 
     plt.ion() 
-    def on_scroll(event): 
-        if event.inaxes != ax: 
-            return 
-        if ptype == "Pie chart": 
-            return 
-        cur_ylim = ax.get_ylim() 
-        y_min_c, y_max_c = cur_ylim 
-        range_y = (y_max_c - y_min_c) 
-        base_scale = 1.1 
-        if event.button == 'up': 
-            scale_factor = 1 / base_scale 
-        elif event.button == 'down': 
-            scale_factor = base_scale 
-        else: 
-            scale_factor = 1 
-        new_range = range_y * scale_factor 
-        center = event.ydata if event.ydata is not None else (y_min_c + y_max_c) / 2 
-        if ptype == "Bar + scatter" and abs(float(y_min or 0.0)) < 1e-12: 
-            new_ymin = 0.0 
-            new_ymax = max(1e-9, y_max_c * scale_factor) 
-        else: 
-            new_ymin = center - new_range / 2 
-            new_ymax = center + new_range / 2 
-        ax.set_ylim(new_ymin, new_ymax) 
-        ax.figure.canvas.draw_idle() 
-    fig.canvas.mpl_connect('scroll_event', on_scroll) 
+    fig._prism_fit = True
     series_factor = cfg.get("series_factor","").strip() 
     x_col = cfg.get("x_col","").strip() 
     series_means = None 
@@ -3061,29 +4320,49 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
         # Requires df_plot to contain 'time' and 'event' 
         plot_kaplan_meier(ax, df_plot) 
     else: 
-        # Bar + scatter 
-        bar_width = 0.70 
+        # Bar + scatter, GraphPad Prism style:
+        # pastel column with a black outline, every replicate as a
+        # black-edged dot spread like a beeswarm, black mean ± SEM on top.
+        bar_width = 0.62
+        _lw = _parse_lw_early(cfg, PRISM_LW)
+        _ax_w_in, _ax_h_in = _AX_W, _AX_H
+        _xrange = (len(categories_plot) - 1) + bar_width + 0.5
+        _yrange = max(1e-12, float(y_max - y_min))
+        _dot_s = 30.0
+        _dot_d_in = (np.sqrt(_dot_s) + 1.2) / 72.0
+        _dot_w = _dot_d_in * _xrange / _ax_w_in
+        _dot_h = _dot_d_in * _yrange / _ax_h_in
+        _pts_per_x = 72.0 * _ax_w_in / _xrange
         for i, cat in enumerate(categories_plot): 
-            ax.bar(x[i], means[i], width=bar_width, color=colors_cat.get(cat,"#999999"),
-                   # edgecolor doubles as the hatch color; linewidth=0 keeps
-                   # the bar outline invisible while the pattern is colored.
-                   edgecolor=EDGE_COLORS.get(cat, "#444444"),
-                   linewidth=0,
-                   hatch=clean_hatch(HATCHES.get(cat, "")), alpha=0.80, zorder=1) 
-        for _i, _cat in enumerate(categories_plot):
-            ax.errorbar(x[_i], means[_i], yerr=sems[_i], fmt="None",
-                        ecolor=ERROR_COLORS.get(_cat, "gray"),
-                        elinewidth=1.5, capsize=6, capthick=1.5, zorder=2)
-        rng = np.random.default_rng(42) 
+            _base = colors_cat.get(cat, "#999999")
+            _hatch = clean_hatch(HATCHES.get(cat, ""))
+            _edge, _blw = bar_outline(EDGE_COLORS.get(cat) or PRISM_INK, _lw, cat)
+            ax.bar(x[i], means[i], width=bar_width, color=prism_fill(_base),
+                   edgecolor=_edge, linewidth=_blw,
+                   hatch=_hatch, zorder=1)
         for i, cat in enumerate(categories_plot): 
             yvals = np.array(data_plot[cat], dtype=float) 
-            jitter = rng.normal(0, 0.04, size=len(yvals)) 
+            yvals = yvals[np.isfinite(yvals)]
+            if yvals.size == 0:
+                continue
+            offs = prism_swarm_offsets(yvals, _dot_w, _dot_h, bar_width * 0.40)
             pc = POINT_COLORS.get(cat, colors_cat.get(cat, "#999999"))
-            ax.scatter(np.full_like(yvals, x[i], dtype=float) + jitter, yvals, 
-                       s=28, color=pc, 
-                       edgecolor=pc, linewidths=0.6, alpha=1.0, zorder=3) 
-        ax.set_xticks(x) 
-        ax.set_xticklabels(categories_plot, rotation=45, ha="right", fontsize=8) 
+            _pe, _pw = point_outline(PRISM_INK, 0.8, cat)
+            ax.scatter(x[i] + offs, yvals, s=_dot_s, color=pc,
+                       edgecolors=_pe, linewidths=_pw, alpha=1.0,
+                       zorder=3, clip_on=False)
+        for _i, _cat in enumerate(categories_plot):
+            if not np.isfinite(sems[_i]):
+                continue
+            # Mean line across the column, then the SEM whiskers
+            _half = bar_width * 0.30
+            _ec = ERROR_COLORS.get(_cat, PRISM_INK)
+            ax.errorbar(x[_i], means[_i], yerr=sems[_i], fmt="none",
+                        ecolor=_ec, elinewidth=_lw,
+                        capsize=max(3.0, bar_width * 0.18 * _pts_per_x),
+                        capthick=_lw, zorder=4, clip_on=False)
+        prism_xticklabels(ax, categories_plot, x, fontsize=_xtk_fs,
+                          col_width_in=_ax_w_in / max(1, len(categories_plot)))
         _set_hardcoded_bar_gap(ax, x, bar_width)
     if ptype == "Pie chart": 
         ax.set_ylabel("") 
@@ -3139,6 +4418,22 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
             _tallest_bar_val = float(np.nanmax(bar_tops)) if len(bar_tops) else 1.0
             _ytick_hi = _tallest_bar_val * 1.05
         ticks, decimals = _rebuild_y_ticks(y_min, _ytick_hi, tick_val, step) 
+        # Prism auto-range: the Y axis always ends ON a tick that is at or
+        # above the highest data point (bar, dot or error bar), so no column
+        # sticks out above the end of the axis.
+        if (y_min_user is None or y_max_user is None) and len(ticks) >= 2 and ptype in _cat_types:
+            try:
+                _data_top = float(np.nanmax(np.concatenate([
+                    np.atleast_1d(np.asarray(bar_tops, dtype=float)),
+                    np.atleast_1d(np.asarray(means, dtype=float) + np.nan_to_num(np.asarray(sems, dtype=float)))])))
+                _tstep = float(ticks[1] - ticks[0])
+                if np.isfinite(_data_top) and _tstep > 0:
+                    while ticks[-1] < _data_top - 1e-12:
+                        ticks = np.append(ticks, np.round(ticks[-1] + _tstep, 10))
+                    y_max = float(ticks[-1])
+                    ax.set_ylim(y_min, y_max)
+            except Exception:
+                pass
         if len(ticks) >= 2 and not ptype.startswith("Regression"): 
             ax.set_ylim(y_min, y_max) 
         ax.set_yticks(ticks) 
@@ -3190,17 +4485,17 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
         _raw_x = _raw_y
     elif _raw_x and not _raw_y:
         _raw_y = _raw_x
-    _y_lw = _parse_lw(_raw_y, 2.0)
-    _x_lw = _parse_lw(_raw_x, 2.0)
+    _y_lw = _parse_lw(_raw_y, PRISM_LW)
+    _x_lw = _parse_lw(_raw_x, PRISM_LW)
 
     ax._has_custom_linewidth = True
     ax.spines["left"].set_linewidth(_y_lw)
     ax.spines["bottom"].set_linewidth(_x_lw)
-    ax.tick_params(axis="y", which="major", width=_y_lw)
-    ax.tick_params(axis="x", which="major", width=_x_lw)
+    ax.tick_params(axis="y", which="major", width=_y_lw, length=PRISM_TICK_LEN)
+    ax.tick_params(axis="x", which="major", width=_x_lw, length=PRISM_TICK_LEN)
     # If 0 is in the x-axis for continuous/line/series/regression plots,
     # align 0 directly under the vertical y-axis spine
-    bar_types = {"Bar + scatter", "Boxplot", "Violin", "Strip", "Pie chart"}
+    bar_types = {"Bar + scatter", "Boxplot", "Violin", "Strip", "Pie chart", "Mean ± CI"}
     if ptype not in bar_types and not ptype.startswith("Bar"):
         xticks = ax.get_xticks()
         has_zero = any(np.isclose(t, 0.0, atol=1e-6) for t in xticks)
@@ -3214,21 +4509,50 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                 ax.set_xlim(left=0.0)
     if ptype != "Pie chart": 
         _bstyle = (cfg.get("bracket_style") or "ticks").strip().lower()
+        _bstyle = {"full": "ticks", "top": "line", "top_ticks": "ticks"}.get(_bstyle, _bstyle)
         try:
-            _blw = float(cfg.get("bracket_lw") or 1.2)
+            _blw = float(cfg.get("bracket_lw") or _y_lw)
         except Exception:
-            _blw = 1.2
-        # Nested arrangement: brackets are pre-sorted shortest->longest, so
-        # end ticks at a shared endpoint naturally align in one vertical line;
-        # the taller bracket's tick simply extends further. No x-stagger.
-        _b_sorted = sorted(bracket_layout, key=lambda d: d.get("y", 0.0))
-        for b in _b_sorted: 
-            _bxs, _bys = _bracket_xy(b["x1"], b["x2"], b["y"], line_h, _bstyle, bar_tops=bar_tops, base_gap=base_gap)
-            ax.plot(_bxs, _bys, c="black", lw=_blw, clip_on=False, zorder=4) 
-            ax.text( 
-                (b["x1"] + b["x2"]) / 2, b["y"] + line_h, b["text"], 
-                ha="center", va="bottom", fontsize=_sig_fs, color="black", clip_on=False, zorder=4 
-            ) 
+            _blw = _y_lw
+        # Highest thing drawn in each column: replicates or mean + error bar
+        try:
+            _col_tops = np.maximum(np.nan_to_num(bar_tops, nan=0.0),
+                                   np.nan_to_num(means + np.nan_to_num(sems), nan=0.0))
+        except Exception:
+            _col_tops = np.asarray(bar_tops, dtype=float)
+        _ylo, _yhi = ax.get_ylim()
+        # The old data-unit spacing factors still work, as multipliers on
+        # the Prism defaults (1.0 = the UI default values).
+        _gm = (base_gap_factor / 0.06) if base_gap_factor > 0 else 1.0
+        _sm = (stack_step_factor / 0.10) if stack_step_factor > 0 else 1.0
+        _lm = (line_height_factor / 0.025) if line_height_factor > 0 else 1.0
+        _placed = prism_layout_brackets(
+            bracket_layout, _col_tops, _AX_H, _ylo, _yhi, _sig_fs,
+            [b["text"] for b in bracket_layout],
+            gap_mult=_gm, step_mult=_sm, leg_mult=_lm)
+        for b in _placed:
+            _x1, _x2, _yl, _leg = b["x1"], b["x2"], b["y_line"], b["leg"]
+            if _bstyle == "line":
+                _bxs, _bys = [_x1, _x2], [_yl, _yl]
+            elif _bstyle == "ticks_long":
+                def _foot(xi):
+                    try:
+                        return _col_tops[int(round(xi))] + PRISM_BRACKET_GAP_PT * b["dpp"]
+                    except Exception:
+                        return _yl - _leg
+                _bxs = [_x1, _x1, _x2, _x2]
+                _bys = [min(_foot(_x1), _yl - _leg), _yl, _yl, min(_foot(_x2), _yl - _leg)]
+            else:
+                _bxs, _bys = [_x1, _x1, _x2, _x2], [_yl - _leg, _yl, _yl, _yl - _leg]
+            ax.plot(_bxs, _bys, c="black", lw=_blw, clip_on=False, zorder=4,
+                    solid_capstyle="butt", solid_joinstyle="miter")
+            _is_stars = set(str(b["text"])) <= {"*"}
+            ax.annotate(
+                b["text"], ((_x1 + _x2) / 2, _yl),
+                xytext=(0, -2.5 if _is_stars else 1.5), textcoords="offset points",
+                ha="center", va="bottom", fontsize=(_sig_fs + 2 if _is_stars else _sig_fs),
+                fontweight="bold", color="black", annotation_clip=False, zorder=4
+            )
     if (not only_plot and cfg["analysis"] == "t_one_sample" and single_annos and ptype != "Pie chart"): 
         if default_ref in categories_plot: 
             xi = categories_plot.index(default_ref); y_top = bar_tops[xi] + base_gap 
@@ -3248,16 +4572,12 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
                       loc="center left", bbox_to_anchor=(1.02, 0.5),
                       fontsize=9, handletextpad=0.5, borderaxespad=0.0)
     ax.set_title("", fontsize=10, pad=10) 
-    fig.tight_layout(pad=0.5)
-    # Center y-axis label vertically on the visible spine when significance brackets expand y_max
-    if ptype != "Pie chart":
-        if bracket_layout and _ylabel_mid_frac is not None:
-            try:
-                fig.canvas.draw()
-                pos = ax.yaxis.label.get_position()
-                ax.yaxis.label.set_position((pos[0], _ylabel_mid_frac))
-            except Exception:
-                pass
+    # Prism geometry: exact axis lengths, page sized around everything
+    # (labels, legend, brackets). Screen and exported file match exactly.
+    try:
+        prism_fix_axes_size(fig, ax, _AX_W, _AX_H)
+    except Exception:
+        fig.tight_layout(pad=0.5)
     if cfg["save_fig"]: 
         ext = os.path.splitext(cfg["save_fig"])[1].lower() 
         if ext in {".tif", ".tiff"}: 
@@ -3292,8 +4612,8 @@ def execute_analysis(cfg: Dict[str, str], data_dict: Dict[str, List[float]], df_
 #  Integrated spreadsheet editor (merged from spreadsheet_editor.py)
 #  - SpreadsheetFrame: embeds directly in the main GUI (no popup)
 #  - Browse Excel/CSV button loads the file straight into the grid
-#  - "Apply" pushes data into data_dict / df_data / categories via
-#    the on_apply callback, exactly like loading a file from disk.
+#  - Every edit is pushed live (after a short pause) into data_dict /
+#    df_data / categories via the on_change callback and the plot redraws.
 # =====================================================================
 def _sse_to_float(s: str):
     s = (s or "").strip().replace(",", ".")
@@ -3470,79 +4790,235 @@ def _prepare_tidy_series_data(raw_df):
 
 
 class SpreadsheetFrame(ttk.Frame):
-    """GraphPad-style editable grid, embedded inside any parent frame."""
+    """GraphPad-style editable grid, embedded inside any parent frame.
+
+    The whole grid is drawn on ONE canvas, with a single text box that moves to
+    the cell you are editing. Earlier versions used one Entry widget per cell
+    (hundreds of them), which made switching to the Data tab and between
+    projects slow; a canvas draws the same grid in a few milliseconds.
+
+    Edits are live: every change is picked up after a short pause
+    (LIVE_DELAY_MS) and handed to ``on_change``. Only columns with a title are
+    data; empty, untitled columns just fill the view.
+    """
     DEFAULT_ROWS = 25
     DEFAULT_COLS = 4
-    CELL_W = 12
-    HDR_W = 14
+    COL_W = 108          # minimum column width (px)
+    ROWNUM_W = 48
+    LETTER_H = 22
+    NAME_H = 34
+    ROW_H = 26
+    LIVE_DELAY_MS = 300
 
-    def __init__(self, master, on_apply=None, **kw):
+    # --- calm light palette (matches the app's lavender theme) ---
+    GRID_LINE = C["border"]
+    HDR_BG = C["panel2"]          # column letters
+    HDR_FG = C["muted"]
+    NAME_BG = "#FFFFFF"           # title row
+    NAME_FG = C["fg"]
+    ROW_BG = C["panel2"]          # row numbers
+    ROW_FG = C["muted"]
+    CELL_BG = "#FFFFFF"
+    ZEBRA_BG = "#FAFAFD"
+    CELL_FG = C["fg"]
+    SEL_HDR_BG = C["accent"]
+    SEL_HDR_FG = C["accent_fg"]
+    SEL_CELL_BG = C["accent_soft"]
+    BAD_BG = "#FDEEEE"            # text that is not a number / data without a title
+    BAD_FG = "#B4232C"
+    OK_DOT = "#3FA76B"
+    BUSY_DOT = "#D9A23B"
+    WARN_DOT = "#D45B5B"
+
+    def __init__(self, master, on_apply=None, on_change=None, **kw):
         super().__init__(master, **kw)
         self.on_apply = on_apply
-        self._headers = []
-        self._cells = []
-        self._header_entries = []
-        self._cell_entries = []
-        self._col_labels = []
-        self._row_labels = []
+        self.on_change = on_change
+        self._headers: List[str] = []
+        self._cells: List[List[str]] = []
+        self._col_w: List[int] = []
+        self._x: List[int] = [self.ROWNUM_W]
         self._sel_cols = set()
         self._sel_rows = set()
         self._sel_anchor_col = None
         self._sel_anchor_row = None
+        self._bad_cells = set()
+        self._untitled_cols = set()
+        self._mode = "groups"
+        self._live_job = None
+        self._fill_job = None
+        self._last_sig = None
+        self._active = None           # (row, col); row -1 = title row
+        self._edit_guard = False
+        self._layout_dirty = False
+        self._ids_cell = {}           # (r, c) -> (rect, text)
+        self._ids_letter = []         # c -> (rect, text)
+        self._ids_row = []            # r -> (rect, text)
+        fam = _family()
+        self._f_cell = tkfont.Font(family=fam, size=10)
+        self._f_name = tkfont.Font(family=fam, size=10, weight="bold")
+        self._f_small = tkfont.Font(family=fam, size=8)
         self._build_toolbar()
-        self._build_grid_area()
         self._build_footer()
+        self._build_grid_area()
         self._init_blank(self.DEFAULT_ROWS, self.DEFAULT_COLS)
         self.bind_all("<Delete>", self._on_delete_key)
         self.bind_all("<Control-c>", self._on_copy_key)
         self.bind_all("<Command-c>", self._on_copy_key)
 
+    # ------------------------------------------------------------ layout
     def _build_toolbar(self):
-        bar = ttk.Frame(self, padding=(6, 4))
+        bar = tk.Frame(self, bg=C["card"], padx=4, pady=6)
         bar.pack(fill="x")
-        ttk.Button(bar, text="Browse Excel/CSV…", command=self.browse_file).pack(side="left", padx=2)
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+        for text, cmd in (("Add row", self.add_row), ("Add column", self.add_column),
+                          ("Export\u2026", self.export_file), ("Clear", self.clear_all)):
+            ttk.Button(bar, text=text, command=cmd, takefocus=False).pack(side="left", padx=(0, 6))
+        self._status_var = tk.StringVar(value="Type in any cell \u2014 the plot updates on its own.")
+        tk.Label(bar, textvariable=self._status_var, bg=C["card"], fg=C["muted"],
+                 font=(_family(), 9)).pack(side="right", padx=(4, 2))
+        self._dot = tk.Label(bar, text="\u25cf", bg=C["card"], fg=self.OK_DOT, font=(_family(), 9))
+        self._dot.pack(side="right")
 
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
-        ttk.Button(bar, text="Clear", command=self.clear_all).pack(side="left", padx=2)
-        ttk.Button(bar, text="Export…", command=self.export_file).pack(side="left", padx=2)
-        ttk.Button(bar, text="Apply ✓", command=self.apply).pack(side="right", padx=2)
-        self._status_var = tk.StringVar(value="Click a column letter or row # to select. Shift/Ctrl-click to extend.")
-        ttk.Label(bar, textvariable=self._status_var, foreground="#566275").pack(side="right", padx=10)
+    def _build_footer(self):
+        foot = tk.Frame(self, bg=C["card"], padx=4, pady=6)
+        foot.pack(side="bottom", fill="x")
+        tk.Label(foot, bg=C["card"], fg=C["muted"], font=self._f_small, anchor="w",
+                 text="Enter / Tab / arrows move between cells  \u00b7  click a column letter or row number to select "
+                      "(Shift = range, Ctrl/Cmd = add)  \u00b7  Delete clears  \u00b7  Ctrl/Cmd+V pastes from Excel  "
+                      "\u00b7  right-click to insert or delete").pack(side="left")
 
     def _build_grid_area(self):
-        wrap = ttk.Frame(self, padding=(6, 0))
+        wrap = tk.Frame(self, bg=C["card"], padx=4)
         wrap.pack(fill="both", expand=True)
-        self._canvas = tk.Canvas(wrap, highlightthickness=0, background="#FFFFFF", height=260)
-        vbar = ttk.Scrollbar(wrap, orient="vertical", command=self._canvas.yview)
-        hbar = ttk.Scrollbar(wrap, orient="horizontal", command=self._canvas.xview)
-        self._canvas.configure(yscrollcommand=vbar.set, xscrollcommand=hbar.set)
-        self._canvas.grid(row=0, column=0, sticky="nsew")
+        cv = self._canvas = tk.Canvas(wrap, highlightthickness=0, borderwidth=0,
+                                      background=C["card"], height=260,
+                                      yscrollincrement=self.ROW_H, xscrollincrement=20)
+        vbar = ttk.Scrollbar(wrap, orient="vertical", command=cv.yview)
+        hbar = ttk.Scrollbar(wrap, orient="horizontal", command=cv.xview)
+        cv.configure(yscrollcommand=vbar.set, xscrollcommand=hbar.set)
+        cv.grid(row=0, column=0, sticky="nsew")
         vbar.grid(row=0, column=1, sticky="ns")
         hbar.grid(row=1, column=0, sticky="we")
         wrap.grid_rowconfigure(0, weight=1)
         wrap.grid_columnconfigure(0, weight=1)
-        self._inner = ttk.Frame(self._canvas)
-        self._canvas.create_window((0, 0), window=self._inner, anchor="nw")
-        self._inner.bind("<Configure>",
-                         lambda e: self._canvas.configure(scrollregion=self._canvas.bbox("all")))
-        self._canvas.bind("<Enter>", lambda e: self._canvas.bind_all("<MouseWheel>", self._on_wheel))
-        self._canvas.bind("<Leave>", lambda e: self._canvas.unbind_all("<MouseWheel>"))
+
+        # One text box, moved to whichever cell is being edited.
+        self._edit_var = tk.StringVar()
+        self._edit_var.trace_add("write", self._on_edit_var)
+        ed = self._editor = tk.Entry(cv, textvariable=self._edit_var, relief="flat", bd=0,
+                                     font=self._f_cell, bg="#FFFFFF", fg=self.CELL_FG,
+                                     insertbackground=self.CELL_FG, insertwidth=1,
+                                     selectbackground=self.SEL_CELL_BG, selectforeground=self.CELL_FG,
+                                     highlightthickness=2, highlightcolor=C["accent"],
+                                     highlightbackground=C["accent"])
+        self._editor_win = cv.create_window(0, 0, anchor="nw", window=ed, state="hidden", tags="editor")
+
+        cv.bind("<Configure>", self._on_canvas_resize, add="+")
+        cv.bind("<Button-1>", self._on_click)
+        cv.bind("<Button-3>", self._on_right_click)
+        cv.bind("<Button-2>", self._on_right_click)
+        for w in (cv, ed):
+            w.bind("<MouseWheel>", self._on_wheel)
+            w.bind("<Shift-MouseWheel>", self._on_wheel_x)
+            w.bind("<Button-4>", lambda e: self._scroll(-1))
+            w.bind("<Button-5>", lambda e: self._scroll(1))
+        ed.bind("<Up>", lambda e: self._step(-1, 0))
+        ed.bind("<Down>", lambda e: self._step(1, 0))
+        ed.bind("<Return>", lambda e: self._step(1, 0, grow=True))
+        ed.bind("<KP_Enter>", lambda e: self._step(1, 0, grow=True))
+        ed.bind("<Shift-Return>", lambda e: self._step(-1, 0))
+        ed.bind("<Tab>", lambda e: self._step(0, 1, grow=True))
+        ed.bind("<Shift-Tab>", lambda e: self._step(0, -1))
+        ed.bind("<ISO_Left_Tab>", lambda e: self._step(0, -1))
+        ed.bind("<Left>", self._maybe_left)
+        ed.bind("<Right>", self._maybe_right)
+        ed.bind("<Control-v>", self._on_paste_event)
+        ed.bind("<Command-v>", self._on_paste_event)
+        ed.bind("<Escape>", lambda e: (self._clear_selection(), self._apply_selection_styles()))
+        ed.bind("<Button-3>", self._on_editor_menu)
+        ed.bind("<Button-2>", self._on_editor_menu)
+
+    # --- scrolling
+    def _scroll(self, n):
+        self._canvas.yview_scroll(n, "units")
+        return "break"
 
     def _on_wheel(self, event):
-        self._canvas.yview_scroll(int(-event.delta / 120), "units")
+        step = -1 if event.delta > 0 else 1
+        if abs(event.delta) >= 120:
+            step = int(-event.delta / 120)
+        self._canvas.yview_scroll(step, "units")
+        return "break"
 
-    def _build_footer(self):
-        foot = ttk.Frame(self, padding=(6, 2))
-        foot.pack(fill="x")
-        ttk.Label(foot, text="Click column letter / row # to select. Shift-click = range, Ctrl/Cmd-click = toggle. "
-                            "Delete = clear, Ctrl/Cmd+C = copy, +V = paste. Right-click = insert/delete.",
-                  foreground="#566275").pack(side="left")
+    def _on_wheel_x(self, event):
+        self._canvas.xview_scroll(-1 if event.delta > 0 else 1, "units")
+        return "break"
+
+    # ------------------------------------------------------------ geometry
+    def _row_y(self, r):
+        if r < 0:
+            return self.LETTER_H
+        return self.LETTER_H + self.NAME_H + r * self.ROW_H
+
+    def _cell_box(self, r, c):
+        x0 = self._x[c]
+        x1 = x0 + self._col_w[c]
+        y0 = self._row_y(r)
+        y1 = y0 + (self.NAME_H if r < 0 else self.ROW_H)
+        return x0, y0, x1, y1
+
+    def _hit(self, x, y):
+        import bisect
+        nr, nc = len(self._cells), len(self._headers)
+        if x >= self._x[-1] or y >= self._row_y(nr):
+            return None
+        c = None if x < self.ROWNUM_W else bisect.bisect_right(self._x, x) - 1
+        if y < self.LETTER_H:
+            return ("corner",) if c is None else ("col", c)
+        if y < self._row_y(0):
+            r = -1
+        else:
+            r = int((y - self._row_y(0)) // self.ROW_H)
+        if c is None:
+            return ("row", r) if r >= 0 else ("corner",)
+        return ("cell", r, c)
+
+    def _width_for(self, c):
+        return max(self.COL_W, self._f_name.measure(self._headers[c]) + 26)
+
+    def _layout(self):
+        self._col_w = [self._width_for(c) for c in range(len(self._headers))]
+        self._x = [self.ROWNUM_W]
+        for w in self._col_w:
+            self._x.append(self._x[-1] + w)
+        self._layout_dirty = False
+
+    # ------------------------------------------------------------ model helpers
+    def _get(self, r, c):
+        return self._headers[c] if r < 0 else self._cells[r][c]
+
+    def _set(self, r, c, val):
+        if r < 0:
+            self._headers[c] = val
+        else:
+            self._cells[r][c] = val
+
+    def _ensure_size(self, n_rows, n_cols):
+        while len(self._headers) < n_cols:
+            self._headers.append("")
+            for row in self._cells:
+                row.append("")
+        while len(self._cells) < n_rows:
+            self._cells.append(["" for _ in self._headers])
 
     def _init_blank(self, n_rows, n_cols):
-        self._headers = [tk.StringVar(value=f"Group {i+1}") for i in range(n_cols)]
-        self._cells = [[tk.StringVar(value="") for _ in range(n_cols)] for _ in range(n_rows)]
-        self._sel_cols.clear(); self._sel_rows.clear()
+        self._headers = ["" for _ in range(n_cols)]
+        self._cells = [["" for _ in range(n_cols)] for _ in range(n_rows)]
+        self._clear_selection()
+        self._bad_cells = set()
+        self._untitled_cols = set()
+        self._last_sig = None
+        self._active = None
         self._render_grid()
 
     @staticmethod
@@ -3556,109 +5032,365 @@ class SpreadsheetFrame(ttk.Frame):
                 break
         return s
 
+    # ------------------------------------------------------------ drawing
     def _render_grid(self):
-        for w in self._inner.winfo_children():
-            w.destroy()
-        self._header_entries = []
-        self._cell_entries = []
-        self._col_labels = []
-        self._row_labels = []
-        corner = tk.Label(self._inner, text="◢", width=4, anchor="center",
-                          bg="#DDE3EE", fg="#3A4252", borderwidth=1, relief="solid")
-        corner.grid(row=0, column=0, sticky="nsew")
-        corner.bind("<Button-1>", lambda e: self._select_all())
-        for c in range(len(self._headers)):
-            lbl = tk.Label(self._inner, text=self._col_letter(c), width=self.HDR_W,
-                           anchor="center", bg="#DDE3EE", fg="#3A4252",
-                           borderwidth=1, relief="solid", font=("TkDefaultFont", 9, "bold"))
-            lbl.grid(row=0, column=c + 1, sticky="nsew")
-            lbl.bind("<Button-1>", lambda e, ci=c: self._click_col(e, ci))
-            lbl.bind("<Button-3>", lambda e, ci=c: self._col_menu(e, ci))
-            lbl.bind("<Button-2>", lambda e, ci=c: self._col_menu(e, ci))
-            self._col_labels.append(lbl)
-        ttk.Label(self._inner, text="#", width=4, anchor="center",
-                  background="#EEF2F8", foreground="#566275",
-                  borderwidth=1, relief="solid").grid(row=1, column=0, sticky="nsew")
-        for c, var in enumerate(self._headers):
-            e = ttk.Entry(self._inner, textvariable=var, width=self.HDR_W, justify="center",
-                          font=("TkDefaultFont", 10, "bold"))
-            e.grid(row=1, column=c + 1, sticky="nsew")
-            self._header_entries.append(e)
-        for r, row_vars in enumerate(self._cells):
-            rl = tk.Label(self._inner, text=str(r + 1), width=4, anchor="center",
-                          bg="#F5F7FB", fg="#566275", borderwidth=1, relief="solid")
-            rl.grid(row=r + 2, column=0, sticky="nsew")
-            rl.bind("<Button-1>", lambda e, ri=r: self._click_row(e, ri))
-            rl.bind("<Button-3>", lambda e, ri=r: self._row_menu(e, ri))
-            rl.bind("<Button-2>", lambda e, ri=r: self._row_menu(e, ri))
-            self._row_labels.append(rl)
-            row_entries = []
-            for c, v in enumerate(row_vars):
-                e = tk.Entry(self._inner, textvariable=v, width=self.CELL_W, justify="right",
-                             relief="solid", borderwidth=1, highlightthickness=0)
-                e.grid(row=r + 2, column=c + 1, sticky="nsew")
-                e.bind("<Button-1>", lambda ev, rr=r, cc=c: self._click_cell(rr, cc), add="+")
-                e.bind("<Control-v>", self._on_paste_event)
-                e.bind("<Command-v>", self._on_paste_event)
-                e.bind("<Up>", lambda ev, rr=r, cc=c: self._move(rr - 1, cc))
-                e.bind("<Down>", lambda ev, rr=r, cc=c: self._move(rr + 1, cc))
-                e.bind("<Return>", lambda ev, rr=r, cc=c: self._move(rr + 1, cc))
-                e.bind("<Left>", self._maybe_left)
-                e.bind("<Right>", self._maybe_right)
-                e.bind("<Button-3>", lambda ev, rr=r, cc=c: self._cell_menu(ev, rr, cc))
-                e.bind("<Button-2>", lambda ev, rr=r, cc=c: self._cell_menu(ev, rr, cc))
-                row_entries.append(e)
-            self._cell_entries.append(row_entries)
-        self._status_var.set(f"{len(self._cells)} rows × {len(self._headers)} columns")
-        self._inner.update_idletasks()
-        self._canvas.configure(scrollregion=self._canvas.bbox("all"))
-        self._apply_selection_styles()
-
-    # --- selection ---
-    SEL_HDR_BG = "#4A90E2"
-    SEL_HDR_FG = "#FFFFFF"
-    SEL_CELL_BG = "#DCE7F5"
-    HDR_BG = "#DDE3EE"
-    HDR_FG = "#3A4252"
-    ROW_BG = "#F5F7FB"
-    ROW_FG = "#566275"
-
-    def _apply_selection_styles(self):
-        for c, lbl in enumerate(self._col_labels):
-            if c in self._sel_cols:
-                lbl.configure(bg=self.SEL_HDR_BG, fg=self.SEL_HDR_FG)
+        """Redraw the whole grid (a few ms even for hundreds of cells)."""
+        cv = self._canvas
+        cv.delete("grid")
+        self._layout()
+        nr, nc = len(self._cells), len(self._headers)
+        self._ids_cell, self._ids_letter, self._ids_row = {}, [], []
+        line = self.GRID_LINE
+        total_w, total_h = self._x[-1], self._row_y(nr)
+        cv.create_rectangle(0, 0, self.ROWNUM_W, self.LETTER_H, fill=self.HDR_BG, outline=line,
+                            tags="grid")
+        cv.create_rectangle(0, self.LETTER_H, self.ROWNUM_W, self._row_y(0), fill=self.ROW_BG,
+                            outline=line, tags="grid")
+        cv.create_text(self.ROWNUM_W / 2, (self.LETTER_H + self._row_y(0)) / 2, text="Title",
+                       font=self._f_small, fill=self.ROW_FG, tags="grid")
+        for c in range(nc):
+            x0, x1 = self._x[c], self._x[c + 1]
+            rect = cv.create_rectangle(x0, 0, x1, self.LETTER_H, fill=self.HDR_BG, outline=line,
+                                       tags="grid")
+            txt = cv.create_text((x0 + x1) / 2, self.LETTER_H / 2, text=self._col_letter(c),
+                                 font=self._f_small, fill=self.HDR_FG, tags="grid")
+            self._ids_letter.append((rect, txt))
+            y0, y1 = self.LETTER_H, self._row_y(0)
+            rect = cv.create_rectangle(x0, y0, x1, y1, fill=self.NAME_BG, outline=line, tags="grid")
+            txt = cv.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=self._headers[c],
+                                 font=self._f_name, fill=self.NAME_FG, tags="grid")
+            self._ids_cell[(-1, c)] = (rect, txt)
+        for r in range(nr):
+            y0 = self._row_y(r)
+            y1 = y0 + self.ROW_H
+            rect = cv.create_rectangle(0, y0, self.ROWNUM_W, y1, fill=self.ROW_BG, outline=line,
+                                       tags="grid")
+            txt = cv.create_text(self.ROWNUM_W / 2, (y0 + y1) / 2, text=str(r + 1),
+                                 font=self._f_small, fill=self.ROW_FG, tags="grid")
+            self._ids_row.append((rect, txt))
+            bg = self._base_bg(r)
+            row = self._cells[r]
+            for c in range(nc):
+                x0, x1 = self._x[c], self._x[c + 1]
+                rect = cv.create_rectangle(x0, y0, x1, y1, fill=bg, outline=line, tags="grid")
+                txt = cv.create_text(x1 - 8, (y0 + y1) / 2, text=row[c], anchor="e",
+                                     font=self._f_cell, fill=self.CELL_FG, tags="grid")
+                self._ids_cell[(r, c)] = (rect, txt)
+        # slightly thicker line under the titles sets them apart from the data
+        cv.create_line(0, self._row_y(0), total_w, self._row_y(0), fill=line, width=2, tags="grid")
+        cv.tag_raise("editor")
+        cv.configure(scrollregion=(0, 0, total_w + 1, total_h + 1))
+        if self._active is not None:
+            r, c = self._active
+            if r < nr and c < nc:
+                self._place_editor(r, c)
             else:
-                lbl.configure(bg=self.HDR_BG, fg=self.HDR_FG)
-        for r, lbl in enumerate(self._row_labels):
-            if r in self._sel_rows:
-                lbl.configure(bg=self.SEL_HDR_BG, fg=self.SEL_HDR_FG)
-            else:
-                lbl.configure(bg=self.ROW_BG, fg=self.ROW_FG)
-        for r, row in enumerate(self._cell_entries):
-            for c, e in enumerate(row):
-                selected = (c in self._sel_cols) or (r in self._sel_rows)
+                self._hide_editor()
+        self._apply_selection_styles(update_status=False)
+        self._on_canvas_resize()
+
+    def _update_text(self, r, c):
+        ids = self._ids_cell.get((r, c))
+        if ids:
+            self._canvas.itemconfigure(ids[1], text=self._get(r, c))
+
+    def _refresh_all_text(self):
+        for (r, c), ids in self._ids_cell.items():
+            self._canvas.itemconfigure(ids[1], text=self._get(r, c))
+        self._sync_editor()
+
+    # ------------------------------------------------------------ fill the view
+    def _on_canvas_resize(self, _e=None):
+        try:
+            if self._fill_job:
+                self.after_cancel(self._fill_job)
+            self._fill_job = self.after(80, self._fill_view)
+        except tk.TclError:
+            self._fill_job = None
+
+    def _fill_view(self):
+        """Add empty (untitled) columns / rows until the grid covers the Data area.
+
+        Untitled columns are never used as groups; the grid only grows, so
+        nothing you typed is ever removed."""
+        self._fill_job = None
+        try:
+            cw, ch = self._canvas.winfo_width(), self._canvas.winfo_height()
+        except tk.TclError:
+            return
+        if cw < 50 or ch < 50:
+            return
+        n_cols = len(self._headers) + max(0, -(-(cw - self._x[-1]) // self.COL_W))
+        n_rows = len(self._cells) + max(0, -(-(ch - self._row_y(len(self._cells))) // self.ROW_H))
+        if n_cols > len(self._headers) or n_rows > len(self._cells):
+            self._ensure_size(n_rows, n_cols)
+            self._render_grid()
+
+    # ------------------------------------------------------------ editing
+    def _place_editor(self, r, c):
+        x0, y0, x1, y1 = self._cell_box(r, c)
+        cv = self._canvas
+        cv.coords(self._editor_win, x0, y0)
+        cv.itemconfigure(self._editor_win, width=x1 - x0 + 1, height=y1 - y0 + 1, state="normal")
+        hdr = r < 0
+        self._editor.configure(justify="center" if hdr else "right",
+                               font=self._f_name if hdr else self._f_cell,
+                               bg=(self.BAD_BG if (hdr and c in self._untitled_cols) else "#FFFFFF"))
+
+    def _hide_editor(self):
+        self._active = None
+        try:
+            self._canvas.itemconfigure(self._editor_win, state="hidden")
+        except tk.TclError:
+            pass
+
+    def _sync_editor(self):
+        if self._active is None:
+            return
+        r, c = self._active
+        self._edit_guard = True
+        try:
+            self._edit_var.set(self._get(r, c))
+        finally:
+            self._edit_guard = False
+
+    def _activate(self, r, c, focus=True):
+        nr, nc = len(self._cells), len(self._headers)
+        if not (-1 <= r < nr and 0 <= c < nc):
+            return "break"
+        if self._layout_dirty and [self._width_for(i) for i in range(nc)] != self._col_w:
+            self._active = (r, c)
+            self._render_grid()      # a title got longer / shorter: re-measure columns
+        self._active = (r, c)
+        self._sync_editor()
+        self._place_editor(r, c)
+        if focus:
+            self._editor.focus_set()
+            self._editor.icursor("end")
+            self._editor.selection_clear()
+        self._see(r, c)
+        return "break"
+
+    def _see(self, r, c):
+        cv = self._canvas
+        x0, y0, x1, y1 = self._cell_box(r, c)
+        sw = max(1, self._x[-1] + 1)
+        sh = max(1, self._row_y(len(self._cells)) + 1)
+        vx, vy = cv.canvasx(0), cv.canvasy(0)
+        vw, vh = cv.winfo_width(), cv.winfo_height()
+        if x0 < vx:
+            cv.xview_moveto(max(0, x0 - self.ROWNUM_W) / sw)
+        elif x1 > vx + vw:
+            cv.xview_moveto((x1 - vw + 2) / sw)
+        if y0 < vy:
+            cv.yview_moveto(max(0, y0 - self._row_y(0)) / sh if r >= 0 else 0)
+        elif y1 > vy + vh:
+            cv.yview_moveto((y1 - vh + 2) / sh)
+
+    def _step(self, dr, dc, grow=False):
+        if self._active is None:
+            return "break"
+        r, c = self._active[0] + dr, self._active[1] + dc
+        if grow and r >= len(self._cells):
+            self._ensure_size(r + 1, len(self._headers))
+            self._render_grid()
+        if grow and c >= len(self._headers):
+            self._ensure_size(len(self._cells), c + 1)
+            self._render_grid()
+        return self._activate(r, c)
+
+    def _maybe_left(self, event):
+        if self._editor.index("insert") == 0 and not self._editor.selection_present():
+            return self._step(0, -1)
+
+    def _maybe_right(self, event):
+        if self._editor.index("insert") == len(self._editor.get()) and not self._editor.selection_present():
+            return self._step(0, 1)
+
+    def _on_edit_var(self, *_):
+        if self._edit_guard or self._active is None:
+            return
+        r, c = self._active
+        val = self._edit_var.get()
+        if val == self._get(r, c):
+            return
+        self._set(r, c, val)
+        self._update_text(r, c)
+        if r < 0:
+            self._layout_dirty = True
+        self._notify_change()
+
+    # ------------------------------------------------------------ mouse
+    def _event_xy(self, event):
+        return self._canvas.canvasx(event.x), self._canvas.canvasy(event.y)
+
+    def _on_click(self, event):
+        hit = self._hit(*self._event_xy(event))
+        if not hit:
+            return
+        kind = hit[0]
+        if kind == "corner":
+            self._select_all()
+        elif kind == "col":
+            self._click_col(event, hit[1])
+        elif kind == "row":
+            self._click_row(event, hit[1])
+        else:
+            self._click_cell(hit[1], hit[2])
+            self._activate(hit[1], hit[2])
+        return "break"
+
+    def _on_right_click(self, event):
+        hit = self._hit(*self._event_xy(event))
+        if not hit:
+            return
+        if hit[0] == "col" or (hit[0] == "cell" and hit[1] < 0):
+            return self._col_menu(event, hit[-1])
+        if hit[0] == "row":
+            return self._row_menu(event, hit[1])
+        if hit[0] == "cell":
+            return self._cell_menu(event, hit[1], hit[2])
+
+    def _on_editor_menu(self, event):
+        if self._active is None:
+            return
+        r, c = self._active
+        if r < 0:
+            return self._col_menu(event, c)
+        return self._cell_menu(event, r, c)
+
+    # ------------------------------------------------------------ live updates
+    def _set_status(self, text, tone="ok"):
+        self._status_var.set(text)
+        try:
+            self._dot.configure(fg={"ok": self.OK_DOT, "busy": self.BUSY_DOT,
+                                    "warn": self.WARN_DOT}.get(tone, self.OK_DOT))
+        except tk.TclError:
+            pass
+
+    def _notify_change(self, *_):
+        """Called on every edit; waits for a short pause in typing, then updates."""
+        try:
+            if self._live_job:
+                self.after_cancel(self._live_job)
+            self._set_status("Updating\u2026", "busy")
+            self._live_job = self.after(self.LIVE_DELAY_MS, self._live_fire)
+        except tk.TclError:
+            self._live_job = None
+
+    def _signature(self, dd, df):
+        try:
+            tail = repr(df.columns.tolist()) + repr(df.values.tolist())
+        except Exception:
+            tail = ""
+        return repr(list(dd.items())) + tail
+
+    def _live_fire(self):
+        self._live_job = None
+        try:
+            dd, df, cats = self.collect()
+        except Exception as e:
+            self._set_status(f"Can't read the table: {e}", "warn")
+            return
+        self._refresh_validity()
+        n_vals = sum(len(v) for v in dd.values())
+        n_groups = sum(1 for v in dd.values() if len(v))
+        ignored = len(self._bad_cells)
+        extra = (f"  \u00b7  {ignored} cell{'s' if ignored != 1 else ''} ignored (not a number)"
+                 if ignored else "")
+        if self._untitled_cols:
+            letters = ", ".join(self._col_letter(c) for c in sorted(self._untitled_cols))
+            extra += f"  \u00b7  give column {letters} a title to use it"
+            ignored += 1
+        if n_vals == 0:
+            msg = "No titled columns with numbers yet \u2014 the plot keeps its last data"
+            if self._untitled_cols:
+                letters = ", ".join(self._col_letter(c) for c in sorted(self._untitled_cols))
+                msg = f"Give column {letters} a title to plot it"
+            self._set_status(msg, "warn")
+            return
+        sig = self._signature(dd, df)
+        if sig != self._last_sig:
+            self._last_sig = sig
+            if self.on_change:
                 try:
-                    e.configure(bg=(self.SEL_CELL_BG if selected else "#FFFFFF"))
-                except tk.TclError:
-                    pass
+                    self.on_change(dd, df, cats)
+                except Exception as e:
+                    traceback.print_exc()
+                    self._set_status(f"Plot not updated: {e}", "warn")
+                    return
+        self._set_status(f"Up to date  \u00b7  {n_groups} groups  \u00b7  {n_vals} values{extra}",
+                         "warn" if ignored else "ok")
+
+    def mark_synced(self):
+        """Call after data was applied from outside (import) so no redundant redraw runs."""
+        try:
+            dd, df, _ = self.collect()
+            self._last_sig = self._signature(dd, df)
+        except Exception:
+            self._last_sig = None
+        self._refresh_validity()
+
+    def _refresh_validity(self):
+        """Tint cells whose text isn't a number, and titles missing over data."""
+        bad, untitled = set(), set()
+        for c in range(len(self._headers)):
+            col = [row[c].strip() for row in self._cells]
+            if not any(col):
+                continue
+            if not self._headers[c].strip():
+                untitled.add(c)      # data but no title: not used until it gets one
+                continue
+            if self._mode != "groups":
+                continue
+            parsed = [(_sse_to_float(s) is not None) for s in col]
+            if not any(parsed):
+                continue   # a notes / ID column is skipped as a whole, not an error
+            for r, s in enumerate(col):
+                if s and not parsed[r]:
+                    bad.add((r, c))
+        if bad != self._bad_cells or untitled != self._untitled_cols:
+            self._bad_cells = bad
+            self._untitled_cols = untitled
+            self._apply_selection_styles(update_status=False)
+            if self._active is not None:
+                self._place_editor(*self._active)
+
+    # ------------------------------------------------------------ selection
+    def _base_bg(self, r):
+        return self.ZEBRA_BG if r % 2 else self.CELL_BG
+
+    def _apply_selection_styles(self, update_status=True):
+        cv = self._canvas
+        for c, (rect, txt) in enumerate(self._ids_letter):
+            on = c in self._sel_cols
+            cv.itemconfigure(rect, fill=self.SEL_HDR_BG if on else self.HDR_BG)
+            cv.itemconfigure(txt, fill=self.SEL_HDR_FG if on else self.HDR_FG)
+        for r, (rect, txt) in enumerate(self._ids_row):
+            on = r in self._sel_rows
+            cv.itemconfigure(rect, fill=self.SEL_HDR_BG if on else self.ROW_BG)
+            cv.itemconfigure(txt, fill=self.SEL_HDR_FG if on else self.ROW_FG)
+        for (r, c), (rect, txt) in self._ids_cell.items():
+            if r < 0:
+                cv.itemconfigure(rect, fill=self.BAD_BG if c in self._untitled_cols else self.NAME_BG)
+                continue
+            selected = (c in self._sel_cols) or (r in self._sel_rows)
+            bad = (r, c) in self._bad_cells
+            cv.itemconfigure(rect, fill=(self.SEL_CELL_BG if selected else
+                                         self.BAD_BG if bad else self._base_bg(r)))
+            cv.itemconfigure(txt, fill=self.BAD_FG if bad else self.CELL_FG)
         n = self._selection_count()
-        if n:
-            self._status_var.set(
-                f"Selected: {len(self._sel_cols)} col(s), {len(self._sel_rows)} row(s) — {n} cell(s)"
+        if n and update_status:
+            self._set_status(
+                f"Selected: {len(self._sel_cols)} col(s), {len(self._sel_rows)} row(s) \u2014 {n} cell(s)"
             )
 
     def _selection_count(self):
         nrows, ncols = len(self._cells), len(self._headers)
         if not nrows or not ncols:
             return 0
-        cells = set()
-        for c in self._sel_cols:
-            for r in range(nrows):
-                cells.add((r, c))
-        for r in self._sel_rows:
-            for c in range(ncols):
-                cells.add((r, c))
-        return len(cells)
+        return (len(self._sel_cols) * nrows + len(self._sel_rows) * ncols
+                - len(self._sel_cols) * len(self._sel_rows))
 
     def _clear_selection(self):
         self._sel_cols.clear()
@@ -3717,11 +5449,12 @@ class SpreadsheetFrame(ttk.Frame):
             return
         for c in self._sel_cols:
             for r in range(len(self._cells)):
-                self._cells[r][c].set("")
+                self._cells[r][c] = ""
         for r in self._sel_rows:
             for c in range(len(self._headers)):
-                self._cells[r][c].set("")
-        self._status_var.set("Cleared selection.")
+                self._cells[r][c] = ""
+        self._refresh_all_text()
+        self._notify_change()
         return "break"
 
     def _on_copy_key(self, event):
@@ -3729,51 +5462,26 @@ class SpreadsheetFrame(ttk.Frame):
             return
         if self._sel_cols and not self._sel_rows:
             cols = sorted(self._sel_cols)
-            lines = ["\t".join(self._headers[c].get() for c in cols)]
+            lines = ["\t".join(self._headers[c] for c in cols)]
             for r in range(len(self._cells)):
-                lines.append("\t".join(self._cells[r][c].get() for c in cols))
+                lines.append("\t".join(self._cells[r][c] for c in cols))
         elif self._sel_rows and not self._sel_cols:
             rows = sorted(self._sel_rows)
-            lines = ["\t".join(self._cells[r][c].get() for c in range(len(self._headers))) for r in rows]
+            lines = ["\t".join(self._cells[r]) for r in rows]
         else:
             rows = sorted(self._sel_rows) if self._sel_rows else list(range(len(self._cells)))
             cols = sorted(self._sel_cols) if self._sel_cols else list(range(len(self._headers)))
-            lines = ["\t".join(self._cells[r][c].get() for c in cols) for r in rows]
+            lines = ["\t".join(self._cells[r][c] for c in cols) for r in rows]
+        while lines and not lines[-1].strip():
+            lines.pop()          # don't copy the empty filler rows
         text = "\n".join(lines)
         try:
             self.clipboard_clear()
             self.clipboard_append(text)
-            self._status_var.set(f"Copied {len(lines)} line(s).")
+            self._set_status(f"Copied {len(lines)} line(s).")
         except Exception:
             pass
         return "break"
-
-    def _move(self, r, c):
-        if 0 <= r < len(self._cells) and 0 <= c < len(self._headers):
-            e = self._cell_entries[r][c]
-            e.focus_set()
-            e.icursor("end")
-        return "break"
-
-    def _focus_pos(self, w):
-        for r, row in enumerate(self._cell_entries):
-            for c, e in enumerate(row):
-                if e is w:
-                    return r, c
-        return None
-
-    def _maybe_left(self, event):
-        if event.widget.index("insert") == 0:
-            p = self._focus_pos(event.widget)
-            if p:
-                return self._move(p[0], p[1] - 1)
-
-    def _maybe_right(self, event):
-        w = event.widget
-        if w.index("insert") == len(w.get()):
-            p = self._focus_pos(w)
-            if p:
-                return self._move(p[0], p[1] + 1)
 
     # --- context menus ---
     def _cell_menu(self, event, r, c):
@@ -3826,6 +5534,7 @@ class SpreadsheetFrame(ttk.Frame):
         m.add_command(label=f"Delete column(s) {label}", command=self.delete_selected_columns)
         m.add_command(label=f"Clear column(s) {label}", command=self.clear_selected_columns)
         m.tk_popup(event.x_root, event.y_root)
+        return "break"
 
     def _row_menu(self, event, ri):
         if ri not in self._sel_rows:
@@ -3841,18 +5550,29 @@ class SpreadsheetFrame(ttk.Frame):
         m.add_separator()
         m.add_command(label=f"Delete row(s) {label}", command=self.delete_selected_rows)
         m.tk_popup(event.x_root, event.y_root)
+        return "break"
 
     # --- actions ---
+    def _structure_changed(self):
+        self._clear_selection()
+        self._render_grid()
+        self._sync_editor()
+        self._notify_change()
+
     def add_column(self):
-        self.insert_column(len(self._headers))
+        self.insert_column(self._last_used_col() + 1)
+
+    def _last_used_col(self):
+        used = [c for c in range(len(self._headers))
+                if self._headers[c].strip() or any(row[c].strip() for row in self._cells)]
+        return used[-1] if used else -1
 
     def insert_column(self, idx):
         idx = max(0, min(idx, len(self._headers)))
-        self._headers.insert(idx, tk.StringVar(value=f"Group {len(self._headers)+1}"))
+        self._headers.insert(idx, "")
         for row in self._cells:
-            row.insert(idx, tk.StringVar(value=""))
-        self._clear_selection()
-        self._render_grid()
+            row.insert(idx, "")
+        self._structure_changed()
 
     def remove_column(self):
         if self._headers:
@@ -3864,7 +5584,7 @@ class SpreadsheetFrame(ttk.Frame):
         self._headers.pop(idx)
         for row in self._cells:
             row.pop(idx)
-        self._render_grid()
+        self._structure_changed()
 
     def delete_selected_columns(self):
         if not self._sel_cols:
@@ -3876,26 +5596,27 @@ class SpreadsheetFrame(ttk.Frame):
             self._headers.pop(idx)
             for row in self._cells:
                 row.pop(idx)
-        self._clear_selection()
-        self._render_grid()
+        self._structure_changed()
 
     def clear_column(self, idx):
         if 0 <= idx < len(self._headers):
             for row in self._cells:
-                row[idx].set("")
+                row[idx] = ""
 
     def clear_selected_columns(self):
         for idx in self._sel_cols:
             self.clear_column(idx)
+        self._refresh_all_text()
+        self._notify_change()
 
     def add_row(self):
-        self.insert_row(len(self._cells))
+        used = [r for r, row in enumerate(self._cells) if any(v.strip() for v in row)]
+        self.insert_row((used[-1] + 1) if used else 0)
 
     def insert_row(self, idx):
         idx = max(0, min(idx, len(self._cells)))
-        self._cells.insert(idx, [tk.StringVar(value="") for _ in self._headers])
-        self._clear_selection()
-        self._render_grid()
+        self._cells.insert(idx, ["" for _ in self._headers])
+        self._structure_changed()
 
     def remove_row(self):
         if self._cells:
@@ -3905,7 +5626,7 @@ class SpreadsheetFrame(ttk.Frame):
         if not (0 <= idx < len(self._cells)) or len(self._cells) <= 1:
             return
         self._cells.pop(idx)
-        self._render_grid()
+        self._structure_changed()
 
     def delete_selected_rows(self):
         if not self._sel_rows:
@@ -3915,48 +5636,37 @@ class SpreadsheetFrame(ttk.Frame):
             if len(self._cells) <= 1:
                 break
             self._cells.pop(idx)
-        self._clear_selection()
-        self._render_grid()
-
+        self._structure_changed()
 
     def clear_all(self):
         if not messagebox.askyesno("Clear", "Clear all cells (keep group names)?", parent=self.winfo_toplevel()):
             return
         for row in self._cells:
-            for v in row:
-                v.set("")
+            for c in range(len(row)):
+                row[c] = ""
+        self._refresh_all_text()
+        self._notify_change()
 
     def _on_paste_event(self, event):
         try:
             text = self.clipboard_get()
         except Exception:
             return
-        if "\n" not in text and "\t" not in text:
-            return
-        w = event.widget
-        anchor = (0, 0)
-        for r, row in enumerate(self._cell_entries):
-            for c, e in enumerate(row):
-                if e is w:
-                    anchor = (r, c)
-                    break
-        ar, ac = anchor
+        if "\n" not in text.strip("\r\n") and "\t" not in text:
+            return               # single value: normal paste into the box
+        ar, ac = self._active if self._active is not None else (0, 0)
         rows = [r for r in text.replace("\r", "").split("\n") if r != ""]
         sep = "\t" if any("\t" in r for r in rows) else ("," if any("," in r for r in rows) else None)
         parsed = [r.split(sep) if sep else [r] for r in rows]
-        needed_cols = ac + max(len(r) for r in parsed)
-        while len(self._headers) < needed_cols:
-            self._headers.append(tk.StringVar(value=f"Group {len(self._headers)+1}"))
-            for row in self._cells:
-                row.append(tk.StringVar(value=""))
-        needed_rows = ar + len(parsed)
-        while len(self._cells) < needed_rows:
-            self._cells.append([tk.StringVar(value="") for _ in self._headers])
+        width = max(len(r) for r in parsed)
+        self._ensure_size(ar + len(parsed), ac + width)
         for i, row in enumerate(parsed):
             for j, val in enumerate(row):
-                self._cells[ar + i][ac + j].set(val.strip())
+                self._set(ar + i, ac + j, val.strip())
         self._render_grid()
-        self._status_var.set(f"Pasted {len(parsed)} × {max(len(r) for r in parsed)}")
+        self._sync_editor()
+        self._notify_change()
+        self._set_status(f"Pasted {len(parsed)} \u00d7 {width}", "busy")
         return "break"
 
     # --- file I/O ---
@@ -3967,6 +5677,7 @@ class SpreadsheetFrame(ttk.Frame):
         )
         if not path:
             return
+        sheet = None
         try:
             if path.lower().endswith((".xlsx", ".xls")):
                 sheet = _pick_excel_sheet_dialog(path)
@@ -3977,7 +5688,6 @@ class SpreadsheetFrame(ttk.Frame):
                 df = pd.read_csv(path, sep="\t")
             else:
                 df = pd.read_csv(path)
-                sheet = None
         except Exception as e:
             messagebox.showerror("Open", str(e))
             return
@@ -4006,6 +5716,22 @@ class SpreadsheetFrame(ttk.Frame):
             return
         self._status_var.set(f"Saved {os.path.basename(path)}")
 
+    def snapshot(self):
+        """Raw grid contents (headers + cell text) so a project can be restored as typed."""
+        return (list(self._headers), [list(row) for row in self._cells])
+
+    def restore(self, snap):
+        headers, cells = snap
+        self._headers = [str(h) for h in headers]
+        self._cells = [[str(v) for v in row] for row in cells]
+        self._ensure_size(len(self._cells), len(self._headers))   # ragged rows
+        for row in self._cells:
+            del row[len(self._headers):]
+        self._clear_selection()
+        self._hide_editor()
+        self._render_grid()
+        self.mark_synced()
+
     def load_from_dict(self, dd):
         if not dd:
             self._init_blank(self.DEFAULT_ROWS, self.DEFAULT_COLS)
@@ -4013,30 +5739,33 @@ class SpreadsheetFrame(ttk.Frame):
         names = list(dd.keys())
         max_n = max((len(v) for v in dd.values()), default=0)
         n_rows = max(max_n, self.DEFAULT_ROWS)
-        self._headers = [tk.StringVar(value=str(n)) for n in names]
+        self._headers = [str(n) for n in names]
         self._cells = []
         for r in range(n_rows):
             row = []
             for n in names:
                 vals = dd[n]
-                row.append(tk.StringVar(value=("" if r >= len(vals) or vals[r] is None
-                                                else _sse_fmt(vals[r]))))
+                row.append("" if r >= len(vals) or vals[r] is None else _sse_fmt(vals[r]))
             self._cells.append(row)
+        self._clear_selection()
+        self._hide_editor()
+        self._last_sig = None
         self._render_grid()
 
     def collect(self):
-        names = [h.get().strip() or f"Group {i+1}" for i, h in enumerate(self._headers)]
+        # Only columns with a title are part of the data; untitled columns
+        # (including the empty ones that fill the view) are ignored.
+        used = [c for c, h in enumerate(self._headers) if h.strip()]
+        names = [self._headers[c].strip() for c in used]
         # Preserve the complete table first. If it looks like tidy time-course
         # data, map it as one measurement per row rather than flattening every
         # numeric column into unrelated groups.
         raw_rows = []
-        for r in range(len(self._cells)):
-            raw_rows.append({
-                names[c]: (self._cells[r][c].get().strip() or None)
-                for c in range(len(names))
-            })
+        for row in self._cells:
+            raw_rows.append({names[i]: (row[c].strip() or None) for i, c in enumerate(used)})
         raw_df = pd.DataFrame(raw_rows, columns=names).dropna(how="all")
         prepared = _prepare_tidy_series_data(raw_df)
+        self._mode = "tidy" if prepared is not None else "groups"
         if prepared is not None:
             dd, _series_df, _mapping = prepared
             # Return the original tidy rows so the apply callback can both
@@ -4051,10 +5780,11 @@ class SpreadsheetFrame(ttk.Frame):
                 seen[n] = 1
                 uniq.append(n)
         dd, rows_long = {}, []
-        for c, name in enumerate(uniq):
+        for i, name in enumerate(uniq):
+            c = used[i]
             vals = []
-            for r in range(len(self._cells)):
-                v = _sse_to_float(self._cells[r][c].get())
+            for row in self._cells:
+                v = _sse_to_float(row[c])
                 if v is not None:
                     vals.append(v)
                     rows_long.append({"group": name, "value": v})
@@ -4074,8 +5804,8 @@ class SpreadsheetFrame(ttk.Frame):
         if self.on_apply:
             try:
                 self.on_apply(dd, df, cats)
-                self._status_var.set(f"Applied — {len(cats)} groups, "
-                                     f"{sum(len(v) for v in dd.values())} values")
+                self._set_status(f"Updated — {len(cats)} groups, "
+                                 f"{sum(len(v) for v in dd.values())} values")
             except Exception as e:
                 messagebox.showerror("Apply", str(e))
 
@@ -4124,176 +5854,161 @@ def open_config_gui():
     root.geometry("1600x900") # Larger main window 
     root.resizable(True, True) 
 
-    # SCROLLABLE WRAPPER 
-    # Integrated results layout: controls on the left, results on the right
+    # =====================================================================
+    #  Tabbed panel layout
+    #  [top bar: file · Import · Export figure]
+    #  [settings tabs + Run | Plot · Data · Results + summary]
+    # =====================================================================
     global _RESULTS_PANEL
-    _paned = ttk.PanedWindow(root, orient="horizontal")
+    apply_pro_inspector_theme(root)
+    root.configure(background=C["canvas"])
+    root.title("LQuant")
+    try:
+        _lq_icon = tk.PhotoImage(data=LQUANT_LOGO_64)
+        root.iconphoto(True, _lq_icon)
+        root._lq_icon = _lq_icon
+    except Exception:
+        pass
+    root.minsize(1100, 680)
+
+    # ---- Top bar --------------------------------------------------------
+    topbar = ttk.Frame(root, style="Chrome.TFrame", padding=(14, 9))
+    topbar.pack(side="top", fill="x")
+    ttk.Frame(root, style="Divider.TFrame", height=1).pack(side="top", fill="x")
+    logo_slot = ttk.Frame(topbar, style="Chrome.TFrame")
+    logo_slot.pack(side="left")
+    file_var = tk.StringVar(value="No file loaded")
+    # Loaded files ("projects"): one tab each, click to switch, x to close.
+    proj_bar = ttk.Frame(topbar, style="Chrome.TFrame")
+    proj_bar.pack(side="left", padx=(4, 0), fill="x", expand=True)
+    _proj_empty_lbl = ttk.Label(proj_bar, textvariable=file_var, style="FileName.TLabel")
+    _proj_empty_lbl.pack(side="left")
+    ttk.Button(topbar, text="Export figure", style="Top.TButton", takefocus=False,
+               command=lambda: _export_current_figure()).pack(side="right", padx=(0, 8))
+    ttk.Button(topbar, text="Import", style="Top.TButton", takefocus=False,
+               command=lambda: import_into_spreadsheet()).pack(side="right", padx=(0, 8))
+
+    # ---- Body: settings panel | workspace --------------------------------
+    _paned = ttk.PanedWindow(root, orient="horizontal", style="Dark.TPanedwindow")
     _paned.pack(fill="both", expand=True)
-    outer = ttk.Frame(_paned)
 
-    # GraphPad-style right pane: switch between Spreadsheet (data entry)
-    # and Results (tables / figures from each analysis).
-    right_nb = ttk.Notebook(_paned)
-    spreadsheet_tab = ttk.Frame(right_nb, padding=(6, 6))
-    results_tab = ttk.Frame(right_nb)
-    right_nb.add(spreadsheet_tab, text="📊 Spreadsheet")
-    right_nb.add(results_tab, text="📈 Results")
+    inspector = TabbedPanel(_paned)
+    _dark = DarkScope(root, inspector)
+    inspector.scope = _dark
+    inspector.add_page("analysis", "Analysis")
+    inspector.add_page("plot", "Chart")
+    inspector.add_page("sig", "Significance")
+    inspector.add_page("groups", "Groups")
+    inspector.alias("colors", "groups")
+    inspector.show("analysis")
 
-    _RESULTS_PANEL = ResultsPanel(results_tab)
-    _RESULTS_PANEL.pack(fill="both", expand=True)
-    # Auto-switch to Results whenever a new result tab is added.
-    _RESULTS_PANEL.on_activity = lambda: right_nb.select(results_tab)
+    # Groups tab starts with the plot order list; group colours follow below.
+    _gsec = Section(inspector.page("groups"), "Plot order", open_=True)
+    _gsec.pack(fill="x")
+    groups_body = _gsec.body
 
-    _paned.add(outer, weight=3)
-    _paned.add(right_nb, weight=4)
-    right_nb.select(spreadsheet_tab)  # start on Spreadsheet
+    # Footer: Run analysis + auto-update
+    ttk.Button(inspector.footer, text="Run analysis", style="RunBig.TButton", takefocus=False,
+               command=lambda: _run_holder.get("manual", _run_holder["cb"])()).pack(fill="x")
+    auto_update = tk.BooleanVar(value=True)
+    _auto_row = ttk.Frame(inspector.footer, style="PanelFoot.TFrame")
+    _auto_row.pack(fill="x", pady=(8, 0))
+    ttk.Label(_auto_row, text="Live update plot", style="DarkMuted.TLabel").pack(side="left")
+    ttk.Checkbutton(_auto_row, variable=auto_update, style="Toggle.TCheckbutton",
+                    takefocus=False).pack(side="right")
 
-    # Set the canvas background to match theme (NEW)
-    canvas = tk.Canvas(outer, highlightthickness=0, background="#B7C9E2")
-    vscroll = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-    canvas.configure(yscrollcommand=vscroll.set)
-    canvas.pack(side="left", fill="both", expand=True)
-    vscroll.pack(side="right", fill="y")
+    # Workspace: Plot / Data / Results on a soft canvas, summary below
+    center = ttk.Frame(_paned, style="Canvas.TFrame", padding=(16, 10, 16, 14))
+    # Figures inside the current project: Figure 1 | Figure 2 | + ...
+    fig_bar = ttk.Frame(center, style="Canvas.TFrame")
+    right_nb = ttk.Notebook(center, style="Center.TNotebook")
+    plot_tab = ttk.Frame(right_nb, style="Card.TFrame", padding=(8, 8))
+    spreadsheet_tab = ttk.Frame(right_nb, style="Card.TFrame", padding=(8, 8))
+    results_tab = ttk.Frame(right_nb, style="Card.TFrame", padding=(8, 8))
+    right_nb.add(plot_tab, text="Plot")
+    right_nb.add(spreadsheet_tab, text="Data")
+    right_nb.add(results_tab, text="Results")
 
-    main = ttk.Frame(canvas, padding=(8, 6)) 
-    main_window_id = canvas.create_window((0, 0), window=main, anchor="nw") 
-    def on_main_configure(_event=None): 
-        canvas.configure(scrollregion=canvas.bbox("all")) 
-    main.bind("<Configure>", on_main_configure) 
-    def on_canvas_configure(event): 
-        try: 
-            canvas.itemconfigure(main_window_id, width=event.width) 
-        except tk.TclError: 
-            pass 
-    canvas.bind("<Configure>", on_canvas_configure) 
+    _summary = ttk.Frame(center, style="Card.TFrame", padding=(14, 9))
+    _summary.pack(side="bottom", fill="x", pady=(10, 0))
+    right_nb.pack(side="top", fill="both", expand=True)
+    status_dot = ttk.Label(_summary, text="\u25cf", style="SummaryDot.TLabel")
+    status_dot.pack(side="left")
+    status_var = tk.StringVar(value="No data loaded  \u00b7  Import a CSV or Excel file to begin")
+    ttk.Label(_summary, textvariable=status_var, style="Summary.TLabel").pack(side="left", padx=(8, 0))
+    ttk.Label(_summary, text="F5 runs  \u00b7  Ctrl+O adds a file  \u00b7  Ctrl+Tab switches file  \u00b7  Ctrl+T new figure", style="Status.TLabel").pack(side="right")
 
-
-
-    # -- Tool opener: Multiple regression --
-    def open_multiple_regression():
-        # Build a groups callback consistent with the current UI state 
-        def _groups_cb():
-            groups_all = data_dict or {}
-            if hide_deselected_plot.get():
-                chosen = [k for k, v in selected_groups.items() if v.get()]
-            else:
-                chosen = list(groups_all.keys())
-            out = {}
-            for k in chosen:
-                arr = np.asarray(groups_all.get(k, []), dtype=float)
-                arr = arr[np.isfinite(arr)]
-                if arr.size > 0:
-                    out[k] = arr
-            return out
+    _plot_panel = ResultsPanel(plot_tab, show_header=False,
+                               welcome="Import data and press Run analysis \u2014 your plot appears here.")
+    _plot_panel.pack(fill="both", expand=True)
+    _table_panel = ResultsPanel(results_tab, show_header=False,
+                                welcome="Statistics output and comparison tables appear here after a run.")
+    _table_panel.pack(fill="both", expand=True)
+    _RESULTS_PANEL = _ResultsRouter(_plot_panel, _table_panel)
+    # Keep pyplot figures off-screen: no pop-up windows that could resize
+    # them. plt.show() puts every figure in the Plot tab's page viewer.
+    try:
+        plt.switch_backend("agg")
+    except Exception:
+        traceback.print_exc()
+    def _plot_activity():
+        # Typing in the Data tab redraws the plot quietly in the background;
+        # every other redraw brings the Plot tab forward as before.
         try:
-            MultipleRegressionWindow(
-                master=root,
-                get_groups_callback=_groups_cb, # use the local callback 
-                title="Multiple regression"
-            )
-        except Exception as ex:
-            messagebox.showerror("Multiple regression", f"Could not open window:\n{ex}")
+            if _live_src["sheet"] and right_nb.select() == str(spreadsheet_tab):
+                return
+        except NameError:
+            pass
+        right_nb.select(plot_tab)
+    _plot_panel.on_activity = _plot_activity
 
-    # -- Tool opener: Power Analysis (define before button) --
-    def _open_power_analysis():
-        def _groups_cb():
-            # Use loaded data_dict; optionally restrict to selected groups 
-            groups_all = data_dict or {}
-            if hide_deselected_plot.get():
-                chosen = [k for k, v in selected_groups.items() if v.get()]
-            else:
-                chosen = list(groups_all.keys())
-            # Convert to clean numpy vectors and drop empties 
-            out = {}
-            for k in chosen:
-                arr = np.asarray(groups_all.get(k, []), dtype=float)
-                arr = arr[np.isfinite(arr)]
-                if arr.size > 0:
-                    out[k] = arr
-            return out
-        PowerAnalysisWindow(master=root, get_groups_callback=_groups_cb)
+    _paned.add(inspector, weight=0)
+    _paned.add(center, weight=1)
+    right_nb.select(spreadsheet_tab)
 
-    # -- Mousewheel helpers for scroll --
-    def _bind_mousewheel(widget):
-        system = platform.system()
-        if system == "Windows":
-            widget.bind_all("<MouseWheel>", _on_mousewheel_windows)
-        elif system == "Darwin":
-            widget.bind_all("<MouseWheel>", _on_mousewheel_darwin)
-        else:
-            widget.bind_all("<Button-4>", _on_mousewheel_x11)
-            widget.bind_all("<Button-5>", _on_mousewheel_x11)
-    def _unbind_mousewheel(widget):
-        system = platform.system()
-        if system == "Windows":
-            widget.unbind_all("<MouseWheel>")
-        elif system == "Darwin":
-            widget.unbind_all("<MouseWheel>")
-        else:
-            widget.unbind_all("<Button-4>")
-            widget.unbind_all("<Button-5>")
-    def _on_mousewheel_windows(event):
-        canvas.yview_scroll(-int(event.delta / 120) * 3, "units")
-    def _on_mousewheel_darwin(event):
-        canvas.yview_scroll(-int(event.delta), "units")
-    def _on_mousewheel_x11(event):
-        if event.num == 4:
-            canvas.yview_scroll(-3, "units")
-        elif event.num == 5:
-            canvas.yview_scroll(3, "units")
-    canvas.bind("<Enter>", lambda _e: _bind_mousewheel(canvas))
-    canvas.bind("<Leave>", lambda _e: _unbind_mousewheel(canvas))
-
-    # -- Top toolbar (Canvas, Calculator, Power analysis, Multiple regression, etc.) --
-    def build_toolbar(parent):
-        bar = ttk.Frame(parent)
-        bar.grid(row=0, column=0, columnspan=6, sticky="we", pady=(0, 8))
-        for c in range(6):
-            parent.grid_columnconfigure(c, weight=1)
-
-        # --- Logo dropdown menu (sole entry point for toolbar actions) ---
-        logo_menu = tk.Menu(bar, tearoff=0)
-
-        def _open_canvas():
-            plane = InteractivePlane(root)
-            try:
-                install_geogebra(plane)
-            except Exception as e:
-                import traceback; traceback.print_exc()
-                try:
-                    from tkinter import messagebox
-                    messagebox.showerror("Canvas", f"GeoGebra tools failed to load:\n{e}")
-                except Exception:
-                    pass
-            return plane
-        logo_menu.add_command(label="Canvas", command=_open_canvas)
-        logo_menu.add_command(label="Calculator", command=lambda: launch_calculator(master=None))
-        logo_menu.add_command(label="Power analysis…", command=_open_power_analysis)
-        logo_menu.add_command(label="Multiple regression", command=open_multiple_regression)
-        logo_menu.add_command(label="Categorical tests", command=lambda: CategoricalTestsWindow(master=root))
-        logo_menu.add_command(label="Parametric tests", command=lambda: ParametricTestsWindow(master=root, title="Parametric tests"))
-        logo_menu.add_command(label="Survival (KM)", command=lambda: SurvivalAnalysisWindow(master=root))
-        logo_menu.add_command(label="Chemical Calculator", command=launch_chemical_calculator)
-
-        def _show_logo_menu(event):
-            w = event.widget
-            logo_menu.post(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
-
+    def _export_current_figure():
+        cur = _plot_panel.nb.select()
+        w = root.nametowidget(cur) if cur else None
+        fig = getattr(w, "_fig", None)
+        if fig is None:
+            messagebox.showinfo("Export figure", "Run an analysis first; there is no plot to export yet.")
+            return
+        _ini = "figure"
         try:
-            logo_big = tk.PhotoImage(file="lq_logo.png")
-            logo_small = logo_big.subsample(12, 12)
-            logo_lbl = ttk.Label(bar, image=logo_small, cursor="hand2")
-            logo_lbl.image = logo_small
-            logo_lbl.pack(side="left", padx=(0, 7))
+            _pr = projects[_proj_active["i"]]
+            _ini = _pr["figures"][_pr["fig_i"]]["name"]
+        except Exception:
+            pass
+        path = filedialog.asksaveasfilename(
+            title="Export figure", defaultextension=".png", initialfile=_ini,
+            filetypes=[("PNG", "*.png"), ("PDF", "*.pdf"), ("SVG", "*.svg"), ("TIFF", "*.tif *.tiff")])
+        if not path:
+            return
+        try:
+            fig.savefig(path, dpi=300, bbox_inches="tight")
+            status_var.set(f"Exported figure to {os.path.basename(path)}")
         except Exception as e:
-            print("Toolbar logo could not be loaded:", e)
-            logo_lbl = ttk.Label(bar, text="☰ Menu", cursor="hand2")
-            logo_lbl.pack(side="left", padx=(0, 7))
+            messagebox.showerror("Export figure", str(e))
 
-        logo_lbl.bind("<Button-1>", _show_logo_menu)
+    # Old code still grids a few helpers into `main`; keep it as an unused holder.
+    main = ttk.Frame(root)
 
+
+
+    # -- Top bar logo: LQuant badge (embedded, no external file needed) --
+    def build_toolbar(parent):
+        bar = ttk.Frame(parent, style="Chrome.TFrame")
+        bar.pack(side="left")
+        try:
+            logo_img = tk.PhotoImage(data=LQUANT_LOGO_32)
+            logo_lbl = ttk.Label(bar, image=logo_img, style="Top.TLabel")
+            logo_lbl.image = logo_img
+        except Exception:
+            logo_lbl = ttk.Label(bar, text="LQ", style="Badge.TLabel")
+        logo_lbl.pack(side="left", padx=(0, 9))
+        ttk.Label(bar, text="LQuant", style="Brand.TLabel").pack(side="left", padx=(0, 14))
         return bar
-    toolbar = build_toolbar(main) # place at the top 
+    toolbar = build_toolbar(logo_slot)
 
     # Main layout/content 
     data_dict: Dict[str, List[float]] = {} 
@@ -4328,25 +6043,26 @@ def open_config_gui():
     current_hatch_colors: Dict[str, str] = {}   # per-group pattern (edge) color
     current_error_colors: Dict[str, str] = {}   # per-group error bar color
     current_point_colors: Dict[str, str] = {}   # per-group point/marker color
+    current_outline_colors: Dict[str, str] = {}  # per-group outline color
     selected_groups: Dict[str, tk.BooleanVar] = {} 
     factor_a_var = tk.StringVar(value="") 
     factor_b_var = tk.StringVar(value="") 
     series_factor_var = tk.StringVar(value="") 
     x_col_var = tk.StringVar(value="") 
     x_label_var = tk.StringVar(value="") 
-    sig_marker_mode = tk.StringVar(value="p-value") 
+    sig_marker_mode = tk.StringVar(value="asterisks") 
     # NEW: font-size controls
-    y_label_fontsize_var = tk.StringVar(value="15")
-    y_tick_fontsize_var  = tk.StringVar(value="10")
+    y_label_fontsize_var = tk.StringVar(value="14")
+    y_tick_fontsize_var  = tk.StringVar(value="12")
     y_label_pad_var      = tk.StringVar(value="8")
-    x_label_fontsize_var = tk.StringVar(value="12")
-    x_tick_fontsize_var  = tk.StringVar(value="8")
-    sig_fontsize_var     = tk.StringVar(value="10")
-    y_axis_linewidth_var = tk.StringVar(value="2.0")
-    x_axis_linewidth_var = tk.StringVar(value="2.0")
+    x_label_fontsize_var = tk.StringVar(value="14")
+    x_tick_fontsize_var  = tk.StringVar(value="12")
+    sig_fontsize_var     = tk.StringVar(value="12")
+    y_axis_linewidth_var = tk.StringVar(value="1")
+    x_axis_linewidth_var = tk.StringVar(value="1")
     adv_show = tk.BooleanVar(value=False) 
-    base_gap_factor_var = tk.StringVar(value="0.08") 
-    stack_step_factor_var = tk.StringVar(value="0.15") 
+    base_gap_factor_var = tk.StringVar(value="0.06") 
+    stack_step_factor_var = tk.StringVar(value="0.10") 
     line_height_factor_var= tk.StringVar(value="0.025") 
     collision_k_var = tk.StringVar(value="0.75") 
     top_margin_factor_var = tk.StringVar(value="0.12") 
@@ -4355,7 +6071,12 @@ def open_config_gui():
     hist_max = tk.StringVar(value="30") 
     bracket_mode = tk.StringVar(value="Default ref only") 
     bracket_style = tk.StringVar(value="ticks")
-    bracket_lw = tk.StringVar(value="1.2")
+    bracket_lw = tk.StringVar(value="1")
+    outline_mode = tk.StringVar(value="None")
+    outline_color = tk.StringVar(value="#000000")
+    outline_width = tk.StringVar(value="1")
+    outline_points = tk.BooleanVar(value=True)
+    outline_bars = tk.BooleanVar(value=True)
     selected_pairs_var= tk.StringVar(value="") 
     include_nonsig = tk.BooleanVar(value=False) 
     plot_type = tk.StringVar(value="Bar + scatter") 
@@ -4409,28 +6130,115 @@ def open_config_gui():
               text="No data loaded.",
               font=("TkDefaultFont", 14, "bold")).pack(pady=(0, 6))
     ttk.Label(placeholder,
-              text="Import a CSV or Excel file to start editing your groups.\n"
-                   "Each column becomes one group in the analysis.",
+              text="Import a CSV or Excel file. It is identified and ready to\n"
+                   "analyse as soon as it loads; each column becomes one group.",
               justify="center",
               foreground="#566275").pack(pady=(0, 18))
 
-    def _apply_from_sheet(dd, df, cats):
+    _import_info = {"kind": "", "mapping": None}
+    _sheet_dirty = {"v": False}
+    # True while a redraw was started by typing in the Data tab: the plot
+    # then updates in the background instead of yanking you to the Plot tab.
+    _live_src = {"sheet": False}
+
+    def _apply_from_sheet(dd, df, cats, live=False):
         nonlocal data_dict, df_data, categories
+        prev_cats = list(categories)
+        prev_cols = list(df_data.columns) if isinstance(df_data, pd.DataFrame) else None
+        prev_mapping = _import_info.get("mapping")
         prepared = _prepare_tidy_series_data(df)
         if prepared is not None:
             data_dict, df_data, mapping = prepared
             # A detected time × condition table is ready for the demo-style
             # chart immediately, without making the user guess the mappings.
-            series_factor_var.set(mapping["series_col"])
-            x_col_var.set(mapping["x_col"])
-            x_label_var.set(mapping["x_label"])
-            plot_type.set("Lines (series)")
+            # While typing, only re-map when the detected layout changed, so
+            # your own plot settings are not reset on every keystroke.
+            if not live or mapping != prev_mapping:
+                series_factor_var.set(mapping["series_col"])
+                x_col_var.set(mapping["x_col"])
+                x_label_var.set(mapping["x_label"])
+                plot_type.set("Lines (series)")
+            _import_info["mapping"] = mapping
+            _import_info["kind"] = (f"Detected time course: {mapping.get('x_label') or 'Time'} "
+                                    f"\u00d7 {mapping['series_col']}")
         else:
+            _import_info["mapping"] = None
+            # Columns without any numbers (IDs, notes, empty columns) are not groups.
+            _skipped = [k for k, v in dd.items() if not len(v)]
+            dd = {k: v for k, v in dd.items() if len(v)}
+            if isinstance(df, pd.DataFrame) and "group" in df.columns:
+                df = df[df["group"].isin(list(dd))].reset_index(drop=True)
             data_dict, df_data = dd, df
+            _import_info["kind"] = "Detected group columns"
+            if _skipped:
+                _import_info["kind"] += f" (skipped non-numeric: {', '.join(_skipped)})"
         categories = list(data_dict.keys())
-        csv_path.set("<from spreadsheet>")
-        refresh_groups()
-        rebuild_color_rows()
+        _sheet_dirty["v"] = False
+        if not live or not csv_path.get().strip():
+            csv_path.set("<from spreadsheet>")
+        # Rebuilding the side panel is only needed when the groups themselves
+        # changed (renamed / added / removed); plain number edits skip it so
+        # your colours, reference group and comparisons stay as they are.
+        cols_now = list(df_data.columns) if isinstance(df_data, pd.DataFrame) else None
+        if not live or categories != prev_cats or cols_now != prev_cols:
+            refresh_groups()
+            rebuild_color_rows()
+
+    def _sheet_changed(dd, df, cats):
+        """Live update from the Data grid: take the new numbers, redraw the plot."""
+        _apply_from_sheet(dd, df, cats, live=True)
+        _redraw_after_sheet_edit()
+
+    def _redraw_after_sheet_edit():
+        if not auto_update.get():
+            return   # "Live update plot" is off: F5 / Run analysis uses the new data
+        # Redrawing blocks the window for a moment, so while you are typing in
+        # the Data tab it waits for a longer pause; opening the Plot / Results
+        # tab redraws straight away if anything is still pending.
+        _mark_plot_stale("auto", delay=900)
+
+    # ---- deferred redraws ------------------------------------------------
+    _stale = {"v": False, "how": None, "job": None}
+
+    def _on_data_tab():
+        try:
+            return right_nb.select() == str(spreadsheet_tab)
+        except Exception:
+            return False
+
+    def _mark_plot_stale(how, delay=900):
+        _stale["v"] = True
+        if how == "project" or _stale["how"] != "project":
+            _stale["how"] = how
+        if _stale["job"]:
+            root.after_cancel(_stale["job"])
+        _stale["job"] = root.after(delay, _flush_stale)
+
+    def _flush_stale(*_a):
+        if _stale["job"]:
+            try: root.after_cancel(_stale["job"])
+            except Exception: pass
+            _stale["job"] = None
+        if not _stale["v"]:
+            return
+        if _auto_busy["v"]:
+            _stale["job"] = root.after(150, _flush_stale)
+            return
+        how = _stale["how"]
+        _stale["v"], _stale["how"] = False, None
+        _live_src["sheet"] = _on_data_tab()
+        try:
+            if how == "project":
+                _proj_run_now()
+            else:
+                _auto_fire()
+        finally:
+            _live_src["sheet"] = False
+
+    def _on_center_tab(_e=None):
+        if _stale["v"] and not _on_data_tab():
+            root.after(15, _flush_stale)    # let the tab paint first, then redraw
+    right_nb.bind("<<NotebookTabChanged>>", _on_center_tab, add="+")
 
     # The real editor is created on first import so it isn't visible empty.
     embedded_sheet = None
@@ -4440,9 +6248,13 @@ def open_config_gui():
         if embedded_sheet is not None:
             return embedded_sheet
         placeholder.pack_forget()
-        embedded_sheet = SpreadsheetFrame(sheet_container, on_apply=_apply_from_sheet)
+        embedded_sheet = SpreadsheetFrame(sheet_container, on_apply=_apply_from_sheet,
+                                          on_change=_sheet_changed)
         embedded_sheet.pack(fill="both", expand=True)
         return embedded_sheet
+
+    _proj_hooks = {"before_import": lambda: None, "import_failed": lambda: None,
+                   "after_import": lambda path, sheet: None}
 
     def import_into_spreadsheet():
         path = filedialog.askopenfilename(
@@ -4472,13 +6284,32 @@ def open_config_gui():
             messagebox.showerror("Import", f"{type(e).__name__}: {e}")
             return
         dd = {str(c): [x for x in df[c].tolist() if pd.notna(x)] for c in df.columns}
+        _proj_hooks["before_import"]()
         editor = _ensure_editor()
         editor.load_from_dict(dd)
+        # Identify and apply straight away; no extra Apply click needed.
+        try:
+            g_dd, g_df, g_cats = editor.collect()
+        except Exception as e:
+            messagebox.showerror("Import", f"Could not read the table: {e}")
+            _proj_hooks["import_failed"]()
+            return
+        if not any(len(v) > 0 for v in g_dd.values()):
+            messagebox.showwarning("Import", "No numeric values were found in this file.")
+            _proj_hooks["import_failed"]()
+            return
+        _apply_from_sheet(g_dd, g_df, g_cats)
         csv_path.set(path)
+        _proj_hooks["after_import"](path, (sheet if ext in {".xlsx", ".xls"} else None))
+        kind = _import_info.get("kind", "")
+        n_vals = sum(len(v) for v in data_dict.values())
+        editor.mark_synced()
+        editor._status_var.set(f"{kind}  \u00b7  {len(categories)} groups  \u00b7  {n_vals} values")
+        _sheet_dirty["v"] = False
         right_nb.select(spreadsheet_tab)
 
-    ttk.Button(placeholder, text="Import CSV / Excel…",
-               command=import_into_spreadsheet).pack()
+    ttk.Label(placeholder, text="Use  Import data\u2026  in the top bar (Ctrl+O).",
+              foreground="#566275").pack()
 
     # Mirror import button in the left form toolbar area so it's reachable
     # without leaving the Setup view.
@@ -4490,21 +6321,28 @@ def open_config_gui():
     # Each section owns its own internal 4-column grid.
     # =========================================================
 
+    # Each old section becomes a collapsible section on an inspector page.
+    _SECTION_PAGE = {
+        "Analysis":             ("analysis", "Test",                 True),
+        "References & factors": ("analysis", "References & factors", True),
+        "Plot":                 ("plot",     "Chart",                True),
+        "Axes":                 ("plot",     "Axes",                 True),
+        "Fonts":                ("plot",     "Fonts",                True),
+        "Brackets":             ("sig",      "Comparisons",          True),
+        "Sig labels":           ("sig",      "Labels",               True),
+        "Sig style":            ("sig",      "Bracket style",        True),
+    }
+
     def _section(title):
-        nonlocal r
-        f = ttk.LabelFrame(main, text=title, padding=(8, 6))
-        f.grid(row=r, column=0, columnspan=5, sticky="we", pady=(6, 0))
+        page, label, is_open = _SECTION_PAGE.get(title, ("plot", title, True))
+        sec = Section(inspector.page(page), label, open_=is_open)
+        sec.pack(fill="x")
+        f = sec.body
         for c in (1, 3):
             f.grid_columnconfigure(c, weight=1)
-        r += 1
         return f
 
-    # NEW: Top Run button (easy to find)
     _run_holder = {"cb": lambda: None}
-    top_run = ttk.Frame(main)
-    top_run.grid(row=r, column=0, columnspan=5, sticky="we", pady=(4, 0))
-    ttk.Button(top_run, text="▶  Run analysis", command=lambda: _run_holder["cb"]()).pack(side="left", padx=4, pady=2)
-    r += 1
 
     # ---- Analysis (statistics only) ------------------------------------
     sec_analysis = _section("Analysis")
@@ -4532,9 +6370,6 @@ def open_config_gui():
     ttk.Combobox(sec_analysis, textvariable=correction, values=["None", "bonferroni", "holm", "bh"],
                  width=24, state="readonly").grid(row=1, column=3, sticky="we", padx=(4, 0), pady=2)
 
-    ttk.Label(sec_analysis, text="Significance marker:").grid(row=2, column=0, sticky="w")
-    ttk.Combobox(sec_analysis, textvariable=sig_marker_mode, values=["asterisks", "p-value"],
-                 width=24, state="readonly").grid(row=2, column=1, sticky="we", padx=(4, 12), pady=2)
     ttk.Label(sec_analysis, text="Alpha:").grid(row=2, column=2, sticky="w")
     ttk.Entry(sec_analysis, textvariable=alpha, width=10).grid(row=2, column=3, sticky="w", padx=(4, 0), pady=2)
 
@@ -4577,58 +6412,36 @@ def open_config_gui():
     x_label_entry = ttk.Entry(sec_plot, textvariable=x_label_var, width=24)
     x_label_entry.grid(row=2, column=1, sticky="we", padx=(4, 12), pady=2)
 
-    # ---- Appearance (axes + fonts) -------------------------------------
-    sec_appearance = _section("Appearance")
-    sec_appearance.grid_columnconfigure(0, weight=1, uniform="app")
-    sec_appearance.grid_columnconfigure(1, weight=1, uniform="app")
-    sec_appearance.grid_columnconfigure(2, weight=0)
-    sec_appearance.grid_columnconfigure(3, weight=0)
-    sec_appearance.grid_columnconfigure(4, weight=0)
+    # ---- Axes (Chart tab) ----------------------------------------------
+    sec_axes = _section("Axes")
+    ttk.Label(sec_axes, text="Y min:").grid(row=0, column=0, sticky="w")
+    ttk.Entry(sec_axes, textvariable=y_min_var, width=10).grid(row=0, column=1, sticky="w", pady=2)
+    ttk.Label(sec_axes, text="Y max:").grid(row=1, column=0, sticky="w")
+    ttk.Entry(sec_axes, textvariable=y_max_var, width=10).grid(row=1, column=1, sticky="w", pady=2)
+    ttk.Label(sec_axes, text="Tick step:").grid(row=2, column=0, sticky="w")
+    ttk.Entry(sec_axes, textvariable=tick, width=10).grid(row=2, column=1, sticky="w", pady=2)
+    ttk.Label(sec_axes, text="Y axis line (pt):").grid(row=3, column=0, sticky="w")
+    ttk.Entry(sec_axes, textvariable=y_axis_linewidth_var, width=10).grid(row=3, column=1, sticky="w", pady=2)
+    ttk.Label(sec_axes, text="X axis line (pt):").grid(row=4, column=0, sticky="w")
+    ttk.Entry(sec_axes, textvariable=x_axis_linewidth_var, width=10).grid(row=4, column=1, sticky="w", pady=2)
+    ttk.Label(sec_axes, text="Leave Y min / max empty for automatic limits.",
+              style="DarkMuted.TLabel").grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
-    # Two side-by-side sub-groups: Axes limits & lines | Font sizes
-    axis_box = ttk.LabelFrame(sec_appearance, text="Axes & Limits", padding=(8, 6))
-    axis_box.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=2)
-    axis_box.grid_columnconfigure(1, weight=1)
-    axis_box.grid_columnconfigure(3, weight=1)
-
-    ttk.Label(axis_box, text="Min:").grid(row=0, column=0, sticky="w")
-    ttk.Entry(axis_box, textvariable=y_min_var, width=8).grid(row=0, column=1, sticky="we", padx=(4, 10), pady=2)
-    ttk.Label(axis_box, text="Max:").grid(row=0, column=2, sticky="w")
-    ttk.Entry(axis_box, textvariable=y_max_var, width=8).grid(row=0, column=3, sticky="we", padx=(4, 0), pady=2)
-
-    ttk.Label(axis_box, text="Tick step:").grid(row=1, column=0, sticky="w")
-    ttk.Entry(axis_box, textvariable=tick, width=8).grid(row=1, column=1, sticky="we", padx=(4, 0), pady=2, columnspan=3)
-
-    ttk.Label(axis_box, text="Y line:").grid(row=2, column=0, sticky="w")
-    ttk.Entry(axis_box, textvariable=y_axis_linewidth_var, width=8).grid(row=2, column=1, sticky="we", padx=(4, 10), pady=2)
-    ttk.Label(axis_box, text="X line:").grid(row=2, column=2, sticky="w")
-    ttk.Entry(axis_box, textvariable=x_axis_linewidth_var, width=8).grid(row=2, column=3, sticky="we", padx=(4, 0), pady=2)
-
-    fonts_box = ttk.LabelFrame(sec_appearance, text="Font sizes", padding=(8, 6))
-    fonts_box.grid(row=0, column=1, sticky="nsew", padx=(6, 0), pady=2)
-    fonts_box.grid_columnconfigure(1, weight=1)
-    fonts_box.grid_columnconfigure(3, weight=1)
-
-    ttk.Label(fonts_box, text="Y label:").grid(row=0, column=0, sticky="w")
-    ttk.Entry(fonts_box, textvariable=y_label_fontsize_var, width=6).grid(row=0, column=1, sticky="we", padx=(4, 10), pady=2)
-    ttk.Label(fonts_box, text="Y tick:").grid(row=0, column=2, sticky="w")
-    ttk.Entry(fonts_box, textvariable=y_tick_fontsize_var, width=6).grid(row=0, column=3, sticky="we", padx=(4, 0), pady=2)
-
-    ttk.Label(fonts_box, text="X label:").grid(row=1, column=0, sticky="w")
-    ttk.Entry(fonts_box, textvariable=x_label_fontsize_var, width=6).grid(row=1, column=1, sticky="we", padx=(4, 10), pady=2)
-    ttk.Label(fonts_box, text="X tick:").grid(row=1, column=2, sticky="w")
-    ttk.Entry(fonts_box, textvariable=x_tick_fontsize_var, width=6).grid(row=1, column=3, sticky="we", padx=(4, 0), pady=2)
-
-    ttk.Label(fonts_box, text="Y pad:").grid(row=2, column=0, sticky="w")
-    ttk.Entry(fonts_box, textvariable=y_label_pad_var, width=6).grid(row=2, column=1, sticky="we", padx=(4, 10), pady=2)
-    ttk.Label(fonts_box, text="p / ∗:").grid(row=2, column=2, sticky="w")
-    ttk.Entry(fonts_box, textvariable=sig_fontsize_var, width=6).grid(row=2, column=3, sticky="we", padx=(4, 0), pady=2)
+    # ---- Fonts (Chart tab) ---------------------------------------------
+    sec_fonts = _section("Fonts")
+    ttk.Label(sec_fonts, text="Y label size:").grid(row=0, column=0, sticky="w")
+    ttk.Entry(sec_fonts, textvariable=y_label_fontsize_var, width=10).grid(row=0, column=1, sticky="w", pady=2)
+    ttk.Label(sec_fonts, text="Y tick size:").grid(row=1, column=0, sticky="w")
+    ttk.Entry(sec_fonts, textvariable=y_tick_fontsize_var, width=10).grid(row=1, column=1, sticky="w", pady=2)
+    ttk.Label(sec_fonts, text="X label size:").grid(row=2, column=0, sticky="w")
+    ttk.Entry(sec_fonts, textvariable=x_label_fontsize_var, width=10).grid(row=2, column=1, sticky="w", pady=2)
+    ttk.Label(sec_fonts, text="X tick size:").grid(row=3, column=0, sticky="w")
+    ttk.Entry(sec_fonts, textvariable=x_tick_fontsize_var, width=10).grid(row=3, column=1, sticky="w", pady=2)
+    ttk.Label(sec_fonts, text="Y label gap:").grid(row=4, column=0, sticky="w")
+    ttk.Entry(sec_fonts, textvariable=y_label_pad_var, width=10).grid(row=4, column=1, sticky="w", pady=2)
 
     # ---- References & factors ------------------------------------------
     sec_refs = _section("References & factors")
-    ttk.Label(sec_refs, text="Default ref (brackets):").grid(row=0, column=0, sticky="w")
-    default_ref_cb = ttk.Combobox(sec_refs, textvariable=default_ref_var, values=[], width=24, state="readonly")
-    default_ref_cb.grid(row=0, column=1, sticky="we", padx=(4, 12), pady=2)
     ttk.Label(sec_refs, text="Analysis ref:").grid(row=0, column=2, sticky="w")
     ref_cb = ttk.Combobox(sec_refs, textvariable=ref_var, values=[], width=24, state="readonly")
     ref_cb.grid(row=0, column=3, sticky="we", padx=(4, 0), pady=2)
@@ -4647,113 +6460,126 @@ def open_config_gui():
     subj_label = ttk.Label(sec_refs, text="Subject column: ✗ (paired/RM disabled)")
     subj_label.grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
-    # ---- Brackets -------------------------------------------------------
+    # Outline controls live in Groups > Group colors > Outline (one place only).
+    _outline_changed = {"cb": lambda: None}
+
+    # ---- Significance tab ----------------------------------------------
+    _sig_changed = {"cb": lambda: None}
     sec_brk = _section("Brackets")
-    ttk.Label(sec_brk, text="Bracket source:").grid(row=0, column=0, sticky="w")
+    ttk.Label(sec_brk, text="Show bars for:").grid(row=0, column=0, sticky="w")
     bracket_mode_cb = ttk.Combobox(
         sec_brk, textvariable=bracket_mode,
-        values=["Default ref only", "All significant", "All (ignore significance)", "Custom…"],
+        values=["Default ref only", "All significant", "All (ignore significance)", "Custom"],
         width=24, state="readonly"
     )
-    bracket_mode_cb.grid(row=0, column=1, sticky="we", padx=(4, 0), pady=2)
-    ttk.Label(sec_brk, text="Bracket style:").grid(row=0, column=2, sticky="w", padx=(12, 0))
+    bracket_mode_cb.grid(row=0, column=1, sticky="we", pady=2)
+    ttk.Label(sec_brk, text="Reference group:").grid(row=1, column=0, sticky="w")
+    default_ref_cb = ttk.Combobox(sec_brk, textvariable=default_ref_var, values=[], width=24, state="readonly")
+    default_ref_cb.grid(row=1, column=1, sticky="we", pady=2)
+
+    # Custom: tick exactly the comparisons that should get a bar.
+    custom_pairs_frame = ttk.Frame(sec_brk, style="Dark.TFrame")
+    custom_pairs_frame.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
+    custom_pairs_frame.grid_columnconfigure(0, weight=1)
+    _cp_btns = ttk.Frame(custom_pairs_frame, style="Dark.TFrame")
+    _cp_btns.grid(row=0, column=0, sticky="w")
+    ttk.Label(custom_pairs_frame, text="Tick the comparisons that should get a significance bar:",
+              style="DarkMuted.TLabel", wraplength=370, justify="left").grid(row=1, column=0, sticky="w", pady=(6, 4))
+    pair_checks_frame = ttk.Frame(custom_pairs_frame, style="Dark.TFrame")
+    pair_checks_frame.grid(row=2, column=0, sticky="we")
+    include_nonsig_chk = ttk.Checkbutton(custom_pairs_frame, text="Show ticked bars even when not significant",
+                                         variable=include_nonsig)
+    include_nonsig_chk.grid(row=3, column=0, sticky="w", pady=(8, 0))
+    ttk.Label(custom_pairs_frame, text="Off: ticked pairs that are not significant are left out.",
+              style="DarkMuted.TLabel").grid(row=4, column=0, sticky="w")
+    pair_check_vars: Dict[str, tk.BooleanVar] = {}
+
+    # ---- Labels on the bars --------------------------------------------
+    sec_siglbl = _section("Sig labels")
+    ttk.Label(sec_siglbl, text="Show as:").grid(row=0, column=0, sticky="w")
+    ttk.Combobox(sec_siglbl, textvariable=sig_marker_mode, values=["asterisks", "p-value"],
+                 width=24, state="readonly").grid(row=0, column=1, sticky="we", pady=2)
+    ttk.Label(sec_siglbl, text="Font size:").grid(row=1, column=0, sticky="w")
+    ttk.Entry(sec_siglbl, textvariable=sig_fontsize_var, width=10).grid(row=1, column=1, sticky="w", pady=2)
+
+    # ---- Bracket look --------------------------------------------------
+    sec_sigsty = _section("Sig style")
+    ttk.Label(sec_sigsty, text="Bracket style:").grid(row=0, column=0, sticky="w")
     bracket_style_cb = ttk.Combobox(
-        sec_brk, textvariable=bracket_style,
+        sec_sigsty, textvariable=bracket_style,
         values=["line", "ticks", "ticks_long"],
         width=12, state="readonly"
     )
-    bracket_style_cb.grid(row=0, column=3, sticky="we", padx=(4, 0), pady=2)
-    ttk.Label(sec_brk, text="Line width:").grid(row=0, column=4, sticky="w", padx=(12, 0))
-    ttk.Entry(sec_brk, textvariable=bracket_lw, width=6).grid(row=0, column=5, sticky="w", padx=(4, 0), pady=2)
+    bracket_style_cb.grid(row=0, column=1, sticky="we", pady=2)
+    ttk.Label(sec_sigsty, text="Line width (pt):").grid(row=1, column=0, sticky="w")
+    ttk.Entry(sec_sigsty, textvariable=bracket_lw, width=10).grid(row=1, column=1, sticky="w", pady=2)
 
-    # Custom-pairs panel lives on its OWN row inside the section (no overlap).
-    custom_pairs_frame = ttk.LabelFrame(sec_brk, text="Bracket pairs (Custom)", padding=(6, 4))
-    custom_pairs_frame.grid(row=1, column=0, columnspan=5, sticky="nsew", pady=(6, 0))
-    ttk.Label(custom_pairs_frame, text="Pair:").grid(row=0, column=0, sticky="w")
-    pair_combo = ttk.Combobox(custom_pairs_frame, values=[], state="readonly")
-    pair_combo.grid(row=0, column=1, sticky="ew", padx=(4, 0))
-    add_btn = ttk.Button(custom_pairs_frame, text="Add", width=7)
-    add_btn.grid(row=0, column=2, sticky="w", padx=(4, 0))
-    ttk.Label(custom_pairs_frame, text="Selected:").grid(row=1, column=0, sticky="nw", pady=(6, 0))
-    selected_list = tk.Listbox(custom_pairs_frame, height=8, exportselection=False)
-    selected_list.grid(row=1, column=1, rowspan=2, sticky="nsew", pady=(6, 0))
-    remove_btn = ttk.Button(custom_pairs_frame, text="Remove", width=7)
-    remove_btn.grid(row=1, column=2, sticky="nw", padx=(4, 0), pady=(6, 0))
-    clear_btn = ttk.Button(custom_pairs_frame, text="Clear", width=7)
-    clear_btn.grid(row=2, column=2, sticky="nw", padx=(4, 0), pady=(2, 0))
-    include_nonsig_chk = ttk.Checkbutton(custom_pairs_frame, text="Include non-significant (ignore α)",
-                                         variable=include_nonsig)
-    include_nonsig_chk.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
-    done_btn = ttk.Button(custom_pairs_frame, text="Done", width=7)
-    done_btn.grid(row=3, column=2, sticky="e", padx=(4, 0), pady=(6, 0))
-    custom_pairs_frame.grid_columnconfigure(1, weight=1)
-    custom_pairs_frame.grid_rowconfigure(1, weight=1)
-    custom_pairs_frame.grid_remove()
+    def _selected_tokens():
+        return [s_.strip() for s_ in (selected_pairs_var.get() or "").split(",") if s_.strip()]
+    def _sync_pairs_from_checks(*_):
+        order = list(pair_check_vars.keys())
+        selected_pairs_var.set(",".join(t for t in order if pair_check_vars[t].get()))
+    def _set_checks(pred):
+        for tok, v in pair_check_vars.items():
+            v.set(bool(pred(tok)))
+        _sync_pairs_from_checks()
+        _sig_changed["cb"]()
+    def _vs_ref(tok):
+        ref = default_ref_var.get()
+        return ref in tok.split("\n", 1)
+    for _txt, _pred in (("All", lambda t: True), ("None", lambda t: False), ("vs reference", _vs_ref)):
+        ttk.Button(_cp_btns, text=_txt, takefocus=False,
+                   command=lambda p_=_pred: _set_checks(p_)).pack(side="left", padx=(0, 6))
+    def rebuild_pair_checks(cats: List[str]):
+        for w in pair_checks_frame.winfo_children():
+            w.destroy()
+        pair_check_vars.clear()
+        chosen = set(_selected_tokens())
+        order = [str(c) for c in cats]
+        for i in range(len(order)):
+            for j in range(i + 1, len(order)):
+                a, b = order[i], order[j]
+                tok = "\n".join(sorted([a, b], key=str))
+                v = tk.BooleanVar(value=tok in chosen)
+                pair_check_vars[tok] = v
+                ttk.Checkbutton(pair_checks_frame, text=f"{a}  vs  {b}", variable=v,
+                                command=_sync_pairs_from_checks).grid(
+                    row=len(pair_check_vars) - 1, column=0, sticky="w", pady=1)
+        if not pair_check_vars:
+            ttk.Label(pair_checks_frame, text="Import data to list the comparisons.",
+                      style="DarkMuted.TLabel").grid(row=0, column=0, sticky="w")
+        _sync_pairs_from_checks()
 
-    def on_add_pair(): 
-        disp = pair_combo.get().strip() 
-        tok = display_to_token.get(disp) 
-        if not tok: 
-            messagebox.showwarning("Add pair", "Choose a pair from the dropdown."); return 
-        current = [s.strip() for s in (selected_pairs_var.get() or "").split(",") if s.strip()] 
-        if tok in current: return 
-        current.append(tok) 
-        selected_pairs_var.set(",".join(current)) 
-        selected_list.insert("end", token_to_display.get(tok, tok)) 
-    add_btn.configure(command=on_add_pair) 
-    def on_remove_selected(): 
-        sel = list(selected_list.curselection()) 
-        if not sel: return 
-        items = [selected_list.get(i) for i in sel] 
-        toks = [display_to_token.get(d, d) for d in items] 
-        current = [s.strip() for s in (selected_pairs_var.get() or "").split(",") if s.strip()] 
-        current = [c for c in current if c not in toks] 
-        selected_pairs_var.set(",".join(current)) 
-        for i in reversed(sel): selected_list.delete(i) 
-    remove_btn.configure(command=on_remove_selected) 
-    def on_clear_pairs(): 
-        selected_pairs_var.set("") 
-        selected_list.delete(0, "end") 
-    clear_btn.configure(command=on_clear_pairs) 
     def rebuild_pairs_and_combo(cats: List[str]): 
-        displays = rebuild_display_maps(cats) 
-        pair_combo.configure(values=displays) 
-        if displays: 
-            pair_combo.set(displays[0]); add_btn.state(["!disabled"]) 
-        else: 
-            pair_combo.set(""); add_btn.state(["disabled"]) 
+        rebuild_display_maps(cats) 
+        rebuild_pair_checks(cats) 
     def refresh_groups(): 
         nonlocal categories 
         categories = list(data_dict.keys()) 
         def_ref = default_ref(categories) 
         for cbx, var in [(default_ref_cb, default_ref_var), (ref_cb, ref_var), (exclude_cb, exclude_var)]: 
             cbx['values'] = categories + ([ "" ] if cbx is exclude_cb else []) 
-        default_ref_var.set(def_ref if def_ref else "") 
-        ref_var.set(default_ref_var.get() if default_ref_var.get() else "") 
+        if default_ref_var.get() not in categories: 
+            default_ref_var.set(def_ref if def_ref else "") 
+        if ref_var.get() not in categories: 
+            ref_var.set(default_ref_var.get() if default_ref_var.get() else "") 
         if exclude_var.get() not in categories + [""]: 
             exclude_var.set("") 
         subj_label.configure(text="Subject column: ✓ (paired/RM available)" if "subject" in df_data.columns else "Subject column: ✗ (paired/RM disabled)") 
         factor_candidates = [c for c in df_data.columns if c not in {"value"}] 
-        nonnum = [c for c in factor_candidates if not np.issubdtype(df_data[c].dropna().infer_objects().dtype, np.number)] 
+        nonnum = [c for c in factor_candidates if not pd.api.types.is_numeric_dtype(df_data[c].dropna().infer_objects())] 
         factor_list = sorted(set([c for c in nonnum if c not in {"group","subject"}] or [c for c in factor_candidates if c not in {"group","subject"}])) 
         factor_a_cb['values'] = factor_list 
         factor_b_cb['values'] = factor_list 
-        series_candidates = sorted([c for c in df_data.columns if c not in {"group","value","subject"} and not np.issubdtype(df_data[c].dropna().infer_objects().dtype, np.number)]) 
+        series_candidates = sorted([c for c in df_data.columns if c not in {"group","value","subject"} and not pd.api.types.is_numeric_dtype(df_data[c].dropna().infer_objects())]) 
         series_factor_cb['values'] = series_candidates 
         if not series_factor_var.get() and series_candidates: 
             series_factor_var.set(series_candidates[0]) 
-        numeric_candidates = [c for c in df_data.columns if c not in {"value"} and np.issubdtype(df_data[c].dropna().infer_objects().dtype, np.number)] 
+        numeric_candidates = [c for c in df_data.columns if c not in {"value"} and pd.api.types.is_numeric_dtype(df_data[c].dropna().infer_objects())] 
         x_col_cb['values'] = sorted(numeric_candidates) 
         if not x_col_var.get() and x_col_cb['values']: 
             x_col_var.set("") 
         rebuild_pairs_and_combo(categories) 
-        valid_tokens = set(build_pair_tokens(categories)) 
-        current = [s.strip() for s in (selected_pairs_var.get() or "").split(",") if s.strip()] 
-        current = [tok for tok in current if tok in valid_tokens] 
-        selected_pairs_var.set("".join([tok + ("," if i < len(current)-1 else "") for i, tok in enumerate(current)])) 
-        selected_list.delete(0, "end") 
-        for tok in current: 
-            selected_list.insert("end", token_to_display.get(tok, tok)) 
         y_label_cb['values'] = load_y_label_history() 
         # Ensure there is a BooleanVar for each category (default True) 
         for g in categories: 
@@ -4791,24 +6617,20 @@ def open_config_gui():
         analysis.trace("w", update_posthoc_options)
     update_posthoc_options()
     def on_bracket_mode_changed(*_): 
-        mode = bracket_mode.get() 
-        if mode == "Custom…": 
-            if prev_bracket_mode["value"] == "Custom…": 
-                prev_bracket_mode["value"] = "Default ref only" 
+        if bracket_mode.get().startswith("Custom"): 
+            if not _selected_tokens(): 
+                rebuild_pair_checks(categories) 
+                _set_checks(_vs_ref)   # sensible start: everything vs the reference 
             custom_pairs_frame.grid() 
-            rebuild_pairs_and_combo(categories) 
         else: 
-            prev_bracket_mode["value"] = mode 
             custom_pairs_frame.grid_remove() 
-    bracket_mode_cb.bind("<<ComboboxSelected>>", on_bracket_mode_changed) 
-    def on_done_custom(): 
-        bracket_mode.set(prev_bracket_mode["value"]) 
-        on_bracket_mode_changed() 
-    done_btn.configure(command=on_done_custom) 
+    bracket_mode.trace_add("write", on_bracket_mode_changed) 
     # ---- Group colors (tabbed to save vertical space) ----
-    colors_frame = ttk.LabelFrame(main, text="Group colors", padding=(8, 6))
-    colors_frame.grid(row=r, column=0, columnspan=5, sticky="we", pady=(6, 0))
-    r += 1
+    _colors_sec = Section(inspector.page("colors"), "Group colors", open_=True)
+    _colors_sec.pack(fill="x")
+    colors_frame = _colors_sec.body
+    colors_frame.grid_columnconfigure(0, minsize=0)
+    colors_frame.grid_columnconfigure(1, weight=0)
     colors_frame.grid_columnconfigure(0, weight=1)
 
     colors_nb = ttk.Notebook(colors_frame)
@@ -4820,10 +6642,12 @@ def open_config_gui():
     tab_error = ttk.Frame(colors_nb, padding=(6, 6))
     tab_points = ttk.Frame(colors_nb, padding=(6, 6))
     tab_series = ttk.Frame(colors_nb, padding=(6, 6))
+    tab_outline = ttk.Frame(colors_nb, padding=(6, 6))
     colors_nb.add(tab_fill, text="Fill")
     colors_nb.add(tab_pattern, text="Pattern")
     colors_nb.add(tab_error, text="Error bar")
     colors_nb.add(tab_points, text="Points")
+    colors_nb.add(tab_outline, text="Outline")
     colors_nb.add(tab_series, text="Series lines")
 
     color_buttons: Dict[str, ttk.Button] = {}
@@ -4878,7 +6702,7 @@ def open_config_gui():
             w.destroy()
 
     def _build_simple_color_tab(frame, store: Dict[str, str], buttons: Dict[str, ttk.Button],
-                                picker):
+                                picker, empty_text="(auto)"):
         """One row per group: [checkbox] [label] [color button]. Single column layout."""
         buttons.clear()
         ttk.Label(frame, text="Group", width=18).grid(row=0, column=1, sticky="w")
@@ -4894,7 +6718,7 @@ def open_config_gui():
             hx = store.get(g, "")
             if not (isinstance(hx, str) and hx.startswith("#") and len(hx) in (4, 7)):
                 hx = ""
-            btn = ttk.Button(frame, text=f"{g}: {hx or '(auto)'}",
+            btn = ttk.Button(frame, text=f"{g}: {hx or empty_text}",
                              command=lambda gr=g: picker(gr), width=18)
             btn.grid(row=row, column=2, sticky="w", padx=(0, 12), pady=1)
             buttons[g] = btn
@@ -4956,7 +6780,66 @@ def open_config_gui():
             btn.grid(row=i, column=1, sticky="w", pady=1)
             series_color_buttons[name] = btn
 
+    outline_color_buttons: Dict[str, ttk.Button] = {}
+
+    def _build_outline_tab():
+        """The only outline control: per-group colour, set-all, width and targets."""
+        _clear_children(tab_outline)
+        # Same rows as Fill / Error bar / Points: [select] [group] [group: colour]
+        _build_simple_color_tab(tab_outline, current_outline_colors, outline_color_buttons,
+                                _pick_outline_for, empty_text="(none)")
+        r = len(categories) + 1
+        allrow = ttk.Frame(tab_outline)
+        allrow.grid(row=r, column=1, columnspan=2, sticky="w", pady=(8, 2))
+        ttk.Button(allrow, text="Set all\u2026", takefocus=False,
+                   command=_pick_outline_all).pack(side="left", padx=(0, 6))
+        ttk.Button(allrow, text="Clear all", takefocus=False,
+                   command=_clear_outline_all).pack(side="left")
+        ttk.Label(tab_outline, text="Width (pt):").grid(row=r + 1, column=1, sticky="w", pady=2)
+        ttk.Spinbox(tab_outline, textvariable=outline_width, from_=0.25, to=6, increment=0.25,
+                    width=8, command=lambda: _outline_changed["cb"]()).grid(
+                        row=r + 1, column=2, sticky="w", pady=2)
+        ttk.Label(tab_outline, text="Outline on:").grid(row=r + 2, column=1, sticky="w", pady=2)
+        onrow = ttk.Frame(tab_outline)
+        onrow.grid(row=r + 2, column=2, sticky="w", pady=2)
+        ttk.Checkbutton(onrow, text="Points", variable=outline_points).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(onrow, text="Bars / boxes", variable=outline_bars).pack(side="left")
+        ttk.Label(tab_outline, text="No outline is the standard. Give a group a colour to outline it.",
+                  style="DarkMuted.TLabel", wraplength=340, justify="left").grid(
+                      row=r + 3, column=1, columnspan=2, sticky="w", pady=(6, 0))
+        if inspector.scope is not None:
+            try: inspector.scope.restyle_tree(tab_outline)
+            except Exception: pass
+
+    def _pick_outline_all():
+        _, hex_ = colorchooser.askcolor(color="#000000", title="Outline colour for all groups")
+        if hex_:
+            for g in categories:
+                current_outline_colors[g] = hex_.upper()
+            _build_outline_tab()
+            _outline_changed["cb"]()
+
+    def _clear_outline_all():
+        if current_outline_colors:
+            current_outline_colors.clear()
+            _build_outline_tab()
+            _outline_changed["cb"]()
+
+    def _pick_outline_for(group):
+        cur = current_outline_colors.get(group) or "#000000"
+        _, hex_ = colorchooser.askcolor(color=cur, title=f"Outline colour for {group}")
+        if hex_:
+            current_outline_colors[group] = hex_.upper()
+            _build_outline_tab()
+            _outline_changed["cb"]()
+
+    def _clear_outline_for(group):
+        if current_outline_colors.pop(group, None) is not None:
+            _build_outline_tab()
+            _outline_changed["cb"]()
+
     def rebuild_color_rows():
+        _build_outline_tab()
         _clear_children(tab_fill)
         _clear_children(tab_error)
         _clear_children(tab_points)
@@ -4977,6 +6860,7 @@ def open_config_gui():
         current_hatch_colors.clear()
         current_error_colors.clear()
         current_point_colors.clear()
+        current_outline_colors.clear()
         current_series_colors.clear()
         rebuild_color_rows()
 
@@ -5022,25 +6906,25 @@ def open_config_gui():
             selected_groups[g].set(g in keep)
         rebuild_color_rows()
 
-    for _c in range(4):
+    for _c in range(2):
         toolbar_frame.grid_columnconfigure(_c, weight=1, uniform="gc_btns")
-    ttk.Button(toolbar_frame, text="Fill with palette", command=set_default_palette).grid(row=0, column=0, padx=(0, 3), sticky="ew")
-    ttk.Button(toolbar_frame, text="Clear all", command=clear_all_colors).grid(row=0, column=1, padx=3, sticky="ew")
+    ttk.Button(toolbar_frame, text="Fill with palette", command=set_default_palette).grid(row=0, column=0, padx=(0, 3), pady=(0, 4), sticky="ew")
+    ttk.Button(toolbar_frame, text="Clear all", command=clear_all_colors).grid(row=0, column=1, padx=(3, 0), pady=(0, 4), sticky="ew")
+    ttk.Button(toolbar_frame, text="Select all groups", command=select_all_groups).grid(row=1, column=0, padx=(0, 3), sticky="ew")
+    ttk.Button(toolbar_frame, text="Keep significant only", command=select_only_significant).grid(row=1, column=1, padx=(3, 0), sticky="ew")
     ttk.Checkbutton(toolbar_frame, text="Hide deselected groups in plots",
-                    variable=hide_deselected_plot).grid(row=0, column=2, padx=3, sticky="ew")
-    ttk.Button(toolbar_frame, text="Select all groups", command=select_all_groups).grid(row=0, column=3, padx=(3, 0), sticky="ew")
+                    variable=hide_deselected_plot).grid(row=2, column=0, columnspan=2, pady=(8, 0), sticky="w")
    
     rebuild_color_rows()
     series_factor_cb.bind("<<ComboboxSelected>>", lambda _e: _build_series_color_tab())
 
     # -- Group ordering (rebuilt) --
     group_order_var = tk.StringVar(value="") 
-    order_frame = ttk.LabelFrame(main, text="Group ordering", padding=(8, 6)) 
-    order_frame.grid(row=r, column=0, columnspan=5, sticky="we", pady=(6, 0))
-    r += 1 
+    order_frame = ttk.Frame(groups_body)
+    order_frame.pack(fill="both", expand=True)
     # Listbox with current groups 
-    order_list = tk.Listbox(order_frame, height=10, exportselection=False) 
-    order_list.grid(row=0, column=0, rowspan=6, sticky="nsew") 
+    order_list = tk.Listbox(order_frame, height=7, exportselection=False) 
+    order_list.grid(row=0, column=0, sticky="nsew") 
     order_frame.grid_columnconfigure(0, weight=1) 
     order_frame.grid_rowconfigure(0, weight=1) 
     # -- Helpers -- 
@@ -5093,18 +6977,18 @@ def open_config_gui():
         apply_from_listbox() 
     # Buttons column: Up/Down 
     btns_col = ttk.Frame(order_frame) 
-    btns_col.grid(row=0, column=1, sticky="n", padx=(6, 0)) 
-    ttk.Button(btns_col, text="↑ Move up", command=lambda: move_selected(-1)).pack(fill="x", pady=(0, 4)) 
-    ttk.Button(btns_col, text="↓ Move down", command=lambda: move_selected(+1)).pack(fill="x") 
+    btns_col.grid(row=1, column=0, sticky="we", pady=(8, 0)) 
+    ttk.Button(btns_col, text="↑ Up", command=lambda: move_selected(-1)).pack(side="left", fill="x", expand=True, padx=(0, 4)) 
+    ttk.Button(btns_col, text="↓ Down", command=lambda: move_selected(+1)).pack(side="left", fill="x", expand=True) 
     # CSV controls 
     csv_col = ttk.Frame(order_frame) 
-    csv_col.grid(row=0, column=2, sticky="nwe", padx=(12, 0)) 
+    csv_col.grid(row=2, column=0, sticky="we", pady=(16, 0)) 
     csv_col.grid_columnconfigure(0, weight=1) 
     ttk.Label(csv_col, text="Group order (CSV)").grid(row=0, column=0, sticky="w") 
-    csv_entry = ttk.Entry(csv_col, textvariable=group_order_var, width=37) 
+    csv_entry = ttk.Entry(csv_col, textvariable=group_order_var, width=20) 
     csv_entry.grid(row=1, column=0, sticky="we", pady=(2, 4)) 
     
-    ttk.Button(csv_col, text="Load list", command=apply_csv_to_listbox).grid(row=3, column=0, sticky="w") 
+    ttk.Button(csv_col, text="Load list", command=apply_csv_to_listbox).grid(row=3, column=0, sticky="we") 
     # Optional helpers: sort by mean (based on data_dict) 
     def sort_by_mean(reverse: bool = False): 
         try: 
@@ -5114,8 +6998,8 @@ def open_config_gui():
             apply_csv_to_listbox() 
         except Exception: 
             messagebox.showwarning("Sort by mean", "Could not compute means for sorting.") 
-    ttk.Button(csv_col, text="Sort by mean ↑", command=lambda: sort_by_mean(False)).grid(row=4, column=0, sticky="w", pady=(6, 0)) 
-    ttk.Button(csv_col, text="Sort by mean ↓", command=lambda: sort_by_mean(True)).grid(row=5, column=0, sticky="w") 
+    ttk.Button(csv_col, text="Sort by mean ↑", command=lambda: sort_by_mean(False)).grid(row=4, column=0, sticky="we", pady=(10, 4)) 
+    ttk.Button(csv_col, text="Sort by mean ↓", command=lambda: sort_by_mean(True)).grid(row=5, column=0, sticky="we") 
     # Initial fill 
     refresh_order_list() 
 
@@ -5158,7 +7042,7 @@ def open_config_gui():
         if analysis.get() != "None" and ref_var.get() not in categories: 
             messagebox.showerror("Reference", "Analysis ref group not found in data."); return 
         if default_ref_var.get() not in categories: 
-            messagebox.showerror("Default ref", "Default ref (brackets) not found in data."); return 
+            messagebox.showerror("Reference group", "The Significance tab's reference group was not found in the data."); return 
         if exclude_var.get() not in categories + [""]: 
             messagebox.showerror("Exclude", "Exclude must be one of the groups or empty."); return 
         def _is_float(s): 
@@ -5213,6 +7097,12 @@ def open_config_gui():
             "bracket_mode": bracket_mode.get().strip(), 
             "bracket_style": bracket_style.get().strip(), 
             "bracket_lw": bracket_lw.get().strip(), 
+            "outline_mode": "None",
+            "outline_colors_json": json.dumps(dict(current_outline_colors)),
+            "outline_color": outline_color.get().strip(),
+            "outline_width": outline_width.get().strip(),
+            "outline_points": "True" if outline_points.get() else "False",
+            "outline_bars": "True" if outline_bars.get() else "False",
             "selected_pairs": selected_pairs_var.get().strip(), 
             "include_nonsig": "True" if include_nonsig.get() else "False", 
             "factor_a": factor_a_var.get().strip(), 
@@ -5249,9 +7139,581 @@ def open_config_gui():
         root.destroy() 
     _run_holder["cb"] = on_run
 
+    # =====================================================================
+    #  Inspector finishing: one column of fields, context-only rows, status
+    # =====================================================================
+    for _f in (sec_analysis, sec_plot, sec_refs):
+        stack_pairs(_f)
+    on_bracket_mode_changed()
+    show_when(bracket_mode, lambda m: m in ("Default ref only",) or m.startswith("Custom"),
+              sec_brk, "Reference group:")
+
+    # Only show fields that apply to the current choice
+    show_when(analysis, lambda a: a in {"ANOVA", "Kruskal"}, sec_analysis, "Post-hoc:")
+    show_when(analysis, lambda a: a == "t_one_sample", sec_analysis, "One-sample μ:")
+    show_when(analysis, lambda a: a == "ANOVA (two-way)", sec_refs,
+              "Factor A (two-way):", "Factor B (two-way):")
+    show_when(plot_type, lambda p: "(series)" in p, sec_plot, "Series factor:")
+    show_when(plot_type, lambda p: "(series)" in p or "(global)" in p, sec_plot, "X column (numeric):")
+
+    # Top-bar file chip + status bar
+    _last_run = {"t": ""}
+    def _update_status(*_args, ran=False):
+        p = csv_path.get().strip()
+        if p.startswith("<"):
+            name = "Spreadsheet data"
+        else:
+            name = os.path.basename(p) if p else ""
+        file_var.set(name or "No file loaded")
+        if data_dict:
+            n_vals = sum(len(v) for v in data_dict.values())
+            msg = f"{len(data_dict)} groups  \u00b7  {n_vals} values  \u00b7  {analysis.get()}  \u00b7  \u03b1 = {alpha.get()}"
+            if ran:
+                import time as _time
+                _last_run["t"] = _time.strftime('%H:%M')
+            if _last_run.get("summary"):
+                msg = (_last_run["summary"] + f"  \u00b7  {len(data_dict)} groups  \u00b7  {n_vals} values"
+                       f"  \u00b7  \u03b1 = {alpha.get()}")
+            elif _last_run["t"]:
+                msg += f"  \u00b7  last run {_last_run['t']}"
+            status_var.set(msg)
+            status_dot.configure(style="SummaryDotOk.TLabel")
+        else:
+            status_var.set("No data loaded  \u00b7  Import a CSV or Excel file to begin"
+                           if not p else "File loaded  \u00b7  no numeric data found")
+            status_dot.configure(style="SummaryDot.TLabel")
+    for _v in (csv_path, analysis, alpha):
+        _v.trace_add("write", _update_status)
+    _update_status()
+
+    def _run_with_status():
+        if embedded_sheet is not None and _sheet_dirty["v"]:
+            try:
+                _dd, _df, _cats = embedded_sheet.collect()
+                if any(len(v) > 0 for v in _dd.values()):
+                    _apply_from_sheet(_dd, _df, _cats)
+            except Exception as e:
+                messagebox.showerror("Spreadsheet", str(e)); return
+        status_var.set("Running analysis\u2026")
+        root.update_idletasks()
+        import io as _io, contextlib as _ctx
+        _buf = _io.StringIO()
+        _RESULTS_PANEL.clear()
+        try:
+            with _ctx.redirect_stdout(_Tee(sys.__stdout__ if sys.stdout is None else sys.stdout, _buf)):
+                on_run()
+        finally:
+            out = _buf.getvalue().strip()
+            if out:
+                _table_panel.add_text(out, "Statistics output")
+                _table_panel.nb.select(_table_panel.nb.tabs()[0])
+            glob = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("Global test")]
+            _summ = ""
+            if glob:
+                import re as _re
+                _g = glob[-1][len("Global test"):].strip()
+                _m = _re.match(r"\((.*?)\)\s*:\s*(.*)", _g)
+                if _m:
+                    _parts = [x.strip().replace("=", " = ") for x in _m.group(2).split(",") if x.strip()]
+                    _summ = "  \u00b7  ".join([_m.group(1)] + _parts)
+                else:
+                    _summ = _g
+            _last_run["summary"] = _summ
+            _update_status(ran=True)
+    _run_holder["cb"] = _run_with_status
+    root.bind("<F5>", lambda _e: _run_holder.get("manual", _run_holder["cb"])())
+    root.bind("<Control-Return>", lambda _e: _run_holder.get("manual", _run_holder["cb"])())
+    # Auto-update: re-run shortly after a setting changes (once a first run exists)
+    _auto_job = {"id": None}
+    _auto_busy = {"v": False}
+    def _schedule_auto(*_a, delay=450):
+        if _auto_busy["v"] or not auto_update.get() or not data_dict:
+            return
+        if _auto_job["id"]:
+            root.after_cancel(_auto_job["id"])
+        _auto_job["id"] = root.after(delay, _auto_fire)
+    _outline_changed["cb"] = _schedule_auto
+    _sig_changed["cb"] = _schedule_auto
+    def _auto_fire():
+        _auto_job["id"] = None
+        if not (auto_update.get() and data_dict):
+            return
+        # While typing, a half-finished value (e.g. "1." or an empty box)
+        # must not pop up error dialogs: show the message in the status bar.
+        _saved = {}
+        _note = {"msg": ""}
+        def _quiet(title="", message="", *a, **k):
+            _note["msg"] = f"Plot not updated \u00b7 {title}: {message}"
+            return None
+        for _n in ("showerror", "showwarning", "showinfo"):
+            _saved[_n] = getattr(messagebox, _n)
+            setattr(messagebox, _n, _quiet)
+        _auto_busy["v"] = True
+        try:
+            _run_holder["cb"]()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            for _n, _fn in _saved.items():
+                setattr(messagebox, _n, _fn)
+            if _note["msg"]:
+                status_var.set(_note["msg"])
+            _live_src["sheet"] = False
+            # values the run itself sets must not start another run
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+            if _auto_job["id"]:
+                root.after_cancel(_auto_job["id"]); _auto_job["id"] = None
+    # Every setting in the menu redraws the plot: watch all of its variables.
+    _NO_LIVE = {"auto_update", "csv_path", "status_var", "file_var", "save_fig", "export_csv",
+                "export_xlsx", "interpret_wide_var", "adv_show"}
+    for _name, _val in list(locals().items()):
+        if _name in _NO_LIVE or _name.startswith("_"):
+            continue
+        if isinstance(_val, tk.Variable):
+            _val.trace_add("write", _schedule_auto)
+    _watched_groups = set()
+    def _watch_group_vars(*_a):
+        for _g, _v in selected_groups.items():
+            if _g not in _watched_groups:
+                _watched_groups.add(_g)
+                _v.trace_add("write", _schedule_auto)
+    _watch_group_vars()
+    def _manual_run():
+        if _auto_job["id"]:
+            root.after_cancel(_auto_job["id"]); _auto_job["id"] = None
+        _auto_busy["v"] = True
+        try:
+            _run_with_status()
+        finally:
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+    _run_holder["manual"] = _manual_run
+    def _in_panel(w):
+        try:
+            return str(w).startswith(str(inspector))
+        except Exception:
+            return False
+    _focus_val = {}
+    def _on_focus_in(e):
+        if _in_panel(e.widget):
+            try: _focus_val[str(e.widget)] = e.widget.get()
+            except Exception: pass
+    def _on_focus_out(e):
+        if _in_panel(e.widget):
+            try:
+                if _focus_val.get(str(e.widget)) != e.widget.get():
+                    _schedule_auto()
+            except Exception:
+                pass
+    root.bind_all("<<ComboboxSelected>>", lambda e: _schedule_auto() if _in_panel(e.widget) else None, add="+")
+    for _cls in ("TCheckbutton", "TRadiobutton"):
+        root.bind_class(_cls, "<ButtonRelease-1>", lambda e: _schedule_auto() if _in_panel(e.widget) else None, add="+")
+    def _menu_button(e):
+        if not _in_panel(e.widget) or str(e.widget).startswith(str(inspector.footer)):
+            return
+        _watch_group_vars()
+        _schedule_auto()
+    for _cls in ("TButton", "Button"):
+        root.bind_class(_cls, "<ButtonRelease-1>", _menu_button, add="+")
+    for _cls in ("TEntry", "TSpinbox"):
+        root.bind_class(_cls, "<FocusIn>", _on_focus_in, add="+")
+        root.bind_class(_cls, "<FocusOut>", _on_focus_out, add="+")
+        root.bind_class(_cls, "<Return>", lambda e: _schedule_auto() if _in_panel(e.widget) else None, add="+")
+
+    root.bind("<Control-o>", lambda _e: import_into_spreadsheet())
+    root.bind("<Command-o>", lambda _e: import_into_spreadsheet())
+    # Typing in the grid marks it as edited so Run analysis re-reads it.
+    root.bind_all("<KeyRelease>", lambda e: _sheet_dirty.__setitem__("v", True)
+                  if embedded_sheet is not None and str(e.widget).startswith(str(embedded_sheet)) else None, add="+")
+
+    # =====================================================================
+    #  Projects: several loaded files, each with its own data and settings.
+    #  Switching saves the current one (data grid, every menu setting,
+    #  colours, order, chosen comparisons) and restores the other.
+    # =====================================================================
+    _PROJ_SKIP = {"auto_update", "status_var", "file_var", "csv_path"}
+    _proj_vars = {n: v for n, v in list(locals().items())
+                  if isinstance(v, tk.Variable) and n not in _PROJ_SKIP}
+    _proj_dicts = {"current_colors": current_colors, "current_series_colors": current_series_colors,
+                   "current_hatches": current_hatches, "current_hatch_colors": current_hatch_colors,
+                   "current_error_colors": current_error_colors, "current_point_colors": current_point_colors,
+                   "current_outline_colors": current_outline_colors}
+    projects: List[dict] = []
+    _proj_active = {"i": -1}
+
+    def _proj_snapshot(pr):
+        """Store the app's current state into project record pr."""
+        nonlocal data_dict, df_data, categories
+        if embedded_sheet is not None and _sheet_dirty["v"]:
+            try:
+                _dd, _df, _cats = embedded_sheet.collect()
+                if any(len(v) > 0 for v in _dd.values()):
+                    _apply_from_sheet(_dd, _df, _cats)
+            except Exception:
+                traceback.print_exc()
+        _fig_snapshot(_cur_fig(pr))
+        pr["data"] = (dict(data_dict), df_data.copy() if isinstance(df_data, pd.DataFrame) else df_data,
+                      list(categories))
+        pr["sheet"] = embedded_sheet.snapshot() if embedded_sheet is not None else None
+        pr["kind"] = _import_info.get("kind", "")
+
+    def _cur_fig(pr):
+        """The figure currently shown in project pr (created on first use)."""
+        figs = pr.setdefault("figures", [])
+        if not figs:
+            figs.append({"name": "Figure 1"})
+            pr["fig_i"] = 0
+        i = pr.get("fig_i", 0)
+        if not (0 <= i < len(figs)):
+            i = pr["fig_i"] = len(figs) - 1
+        return figs[i]
+
+    def _fig_snapshot(fg):
+        """Store the menu settings (not the data) into figure record fg."""
+        fg["vars"] = {}
+        for n, v in _proj_vars.items():
+            try: fg["vars"][n] = v.get()
+            except Exception: pass
+        fg["dicts"] = {n: dict(d) for n, d in _proj_dicts.items()}
+        fg["selected"] = {g: bv.get() for g, bv in selected_groups.items()}
+        fg["summary"] = _last_run.get("summary", "")
+
+    def _proj_set_vars(pr):
+        for n, val in pr.get("vars", {}).items():
+            v = _proj_vars.get(n)
+            if v is None: continue
+            try:
+                if v.get() != val: v.set(val)
+            except Exception: pass
+
+    def _proj_restore(pr):
+        """Load project record pr into the app."""
+        nonlocal data_dict, df_data, categories
+        fg = _cur_fig(pr)
+        for n, d in _proj_dicts.items():
+            d.clear(); d.update(fg.get("dicts", {}).get(n, {}))
+        _proj_set_vars(fg)
+        dd, df, cats = pr["data"]
+        data_dict, df_data, categories = dict(dd), df, list(cats)
+        refresh_groups()              # resets refs; settings are set again below
+        _proj_set_vars(fg)
+        for g, val in fg.get("selected", {}).items():
+            if g not in selected_groups:
+                selected_groups[g] = tk.BooleanVar(value=val)
+            else:
+                selected_groups[g].set(val)
+        try: refresh_order_list()
+        except Exception: pass
+        rebuild_pair_checks(categories)
+        rebuild_color_rows()
+        if pr.get("sheet") is not None:
+            _ensure_editor().restore(pr["sheet"])
+        _sheet_dirty["v"] = False
+        _import_info["kind"] = pr.get("kind", "")
+        _last_run["summary"] = fg.get("summary", "")
+        csv_path.set(pr.get("path", ""))
+
+    def _proj_name(path, sheet):
+        base = os.path.basename(path) if path else "Untitled"
+        if sheet:
+            base = f"{base} \u00b7 {sheet}"
+        names = {pr["name"] for pr in projects}
+        name, k = base, 2
+        while name in names:
+            name = f"{base} ({k})"; k += 1
+        return name
+
+    def _render_fig_bar():
+        for w in fig_bar.winfo_children():
+            w.destroy()
+        if not (0 <= _proj_active["i"] < len(projects)):
+            fig_bar.pack_forget()
+            return
+        if not fig_bar.winfo_ismapped():
+            fig_bar.pack(side="top", fill="x", pady=(0, 6), before=right_nb)
+        pr = projects[_proj_active["i"]]
+        _cur_fig(pr)
+        figs = pr["figures"]
+        for i, fg in enumerate(figs):
+            on = (i == pr["fig_i"])
+            tab = ttk.Frame(fig_bar, style="Canvas.TFrame")
+            tab.pack(side="left", padx=(0, 3))
+            b = ttk.Button(tab, text=fg["name"], takefocus=False,
+                           style="FigTabOn.TButton" if on else "FigTab.TButton",
+                           command=lambda j=i: _fig_switch(j))
+            b.pack(side="left")
+            b.bind("<Double-Button-1>", lambda _e, j=i: _fig_rename(j))
+            b.bind("<Button-3>", lambda e, j=i: _fig_menu(e, j))
+            b.bind("<Button-2>", lambda e, j=i: _fig_menu(e, j))
+            if len(figs) > 1:
+                ttk.Button(tab, text="\u00d7", takefocus=False,
+                           style="FigCloseOn.TButton" if on else "FigClose.TButton",
+                           command=lambda j=i: _fig_close(j)).pack(side="left")
+        ttk.Button(fig_bar, text="+  New figure", takefocus=False, style="FigTab.TButton",
+                   command=lambda: _fig_new()).pack(side="left", padx=(4, 0))
+        ttk.Label(fig_bar, text="Double-click a figure to rename \u00b7 right-click for more",
+                  style="Status.TLabel").pack(side="right")
+
+    def _fig_switch(j):
+        if not (0 <= _proj_active["i"] < len(projects)):
+            return
+        pr = projects[_proj_active["i"]]
+        if j == pr.get("fig_i", 0) or not (0 <= j < len(pr["figures"])):
+            return
+        if _auto_job["id"]:
+            root.after_cancel(_auto_job["id"]); _auto_job["id"] = None
+        _auto_busy["v"] = True
+        try:
+            _proj_snapshot(pr)            # saves data edits + this figure's settings
+            pr["fig_i"] = j
+            _proj_restore(pr)
+        finally:
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+        _render_fig_bar()
+        root.after_idle(_proj_run_now)
+
+    def _fig_new(src=None):
+        """Add a figure; it starts from the current figure's settings."""
+        if not (0 <= _proj_active["i"] < len(projects)):
+            return "break"
+        pr = projects[_proj_active["i"]]
+        if _auto_job["id"]:
+            root.after_cancel(_auto_job["id"]); _auto_job["id"] = None
+        _auto_busy["v"] = True
+        try:
+            _proj_snapshot(pr)
+            base = pr["figures"][pr["fig_i"] if src is None else src]
+            names = {f["name"] for f in pr["figures"]}
+            k = len(pr["figures"]) + 1
+            while f"Figure {k}" in names:
+                k += 1
+            new = {"name": f"Figure {k}",
+                   "vars": dict(base.get("vars", {})),
+                   "dicts": {n: dict(d) for n, d in base.get("dicts", {}).items()},
+                   "selected": dict(base.get("selected", {})), "summary": ""}
+            pr["figures"].append(new)
+            pr["fig_i"] = len(pr["figures"]) - 1
+            _proj_restore(pr)
+        finally:
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+        _render_fig_bar()
+        try: right_nb.select(plot_tab)
+        except Exception: pass
+        root.after_idle(_proj_run_now)
+        return "break"
+
+    def _fig_rename(j):
+        if not (0 <= _proj_active["i"] < len(projects)):
+            return
+        pr = projects[_proj_active["i"]]
+        if not (0 <= j < len(pr["figures"])):
+            return
+        from tkinter import simpledialog
+        name = simpledialog.askstring("Rename figure", "Figure name:",
+                                      initialvalue=pr["figures"][j]["name"], parent=root)
+        if name and name.strip():
+            pr["figures"][j]["name"] = name.strip()
+            _render_fig_bar()
+            if j == pr["fig_i"]:
+                try:
+                    for t in _plot_panel.nb.tabs():
+                        _plot_panel.nb.tab(t, text=name.strip())
+                except Exception:
+                    pass
+
+    def _fig_close(j):
+        if not (0 <= _proj_active["i"] < len(projects)):
+            return
+        pr = projects[_proj_active["i"]]
+        figs = pr["figures"]
+        if len(figs) <= 1 or not (0 <= j < len(figs)):
+            return
+        if not messagebox.askyesno("Delete figure", f"Delete \u201c{figs[j]['name']}\u201d?\n"
+                                   "The data stays; only this figure's settings are removed."):
+            return
+        cur = pr["fig_i"]
+        if j != cur:
+            figs.pop(j)
+            if j < cur:
+                pr["fig_i"] = cur - 1
+            _render_fig_bar()
+            return
+        if _auto_job["id"]:
+            root.after_cancel(_auto_job["id"]); _auto_job["id"] = None
+        _auto_busy["v"] = True
+        try:
+            _proj_snapshot(pr)           # keep any data edits
+            figs.pop(j)
+            pr["fig_i"] = min(j, len(figs) - 1)
+            _proj_restore(pr)
+        finally:
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+        _render_fig_bar()
+        root.after_idle(_proj_run_now)
+
+    def _fig_menu(e, j):
+        pr = projects[_proj_active["i"]]
+        m = tk.Menu(root, tearoff=0)
+        m.add_command(label="Rename\u2026", command=lambda: _fig_rename(j))
+        m.add_command(label="Duplicate", command=lambda: _fig_new(src=j))
+        if len(pr["figures"]) > 1:
+            m.add_separator()
+            m.add_command(label="Delete", command=lambda: _fig_close(j))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _cur_fig_name():
+        if 0 <= _proj_active["i"] < len(projects):
+            return _cur_fig(projects[_proj_active["i"]]).get("name")
+        return None
+    _plot_panel.fig_title_fn = _cur_fig_name
+
+    def _render_proj_bar():
+        _render_fig_bar()
+        for w in proj_bar.winfo_children():
+            if w is not _proj_empty_lbl:
+                w.destroy()
+        if not projects:
+            _proj_empty_lbl.pack(side="left")
+            return
+        _proj_empty_lbl.pack_forget()
+        for i, pr in enumerate(projects):
+            on = (i == _proj_active["i"])
+            tab = ttk.Frame(proj_bar, style="Chrome.TFrame")
+            tab.pack(side="left", padx=(0, 4))
+            ttk.Button(tab, text=pr["name"], takefocus=False,
+                       style="ProjTabOn.TButton" if on else "ProjTab.TButton",
+                       command=lambda j=i: _proj_switch(j)).pack(side="left")
+            ttk.Button(tab, text="\u00d7", takefocus=False,
+                       style="ProjCloseOn.TButton" if on else "ProjClose.TButton",
+                       command=lambda j=i: _proj_close(j)).pack(side="left")
+        ttk.Button(proj_bar, text="+", takefocus=False, style="ProjTab.TButton",
+                   command=lambda: import_into_spreadsheet()).pack(side="left", padx=(2, 0))
+
+    def _proj_run_now():
+        if not data_dict:
+            _RESULTS_PANEL.clear(); _update_status(); return
+        _auto_busy["v"] = True
+        try:
+            _run_with_status()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+
+    def _proj_switch(i):
+        if i == _proj_active["i"] or not (0 <= i < len(projects)):
+            return
+        if _auto_job["id"]:
+            root.after_cancel(_auto_job["id"]); _auto_job["id"] = None
+        _auto_busy["v"] = True
+        try:
+            if 0 <= _proj_active["i"] < len(projects):
+                _proj_snapshot(projects[_proj_active["i"]])
+            _proj_active["i"] = i
+            _proj_restore(projects[i])
+        finally:
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+        _render_proj_bar()
+        if _on_data_tab():
+            _mark_plot_stale("project", delay=600)
+        else:
+            _stale["v"] = False
+            root.after_idle(_proj_run_now)
+
+    def _proj_clear_app():
+        nonlocal data_dict, df_data, categories
+        data_dict = {}
+        df_data = pd.DataFrame(columns=["group", "value"])
+        categories = []
+        _auto_busy["v"] = True
+        try:
+            refresh_groups()
+            rebuild_color_rows()
+            if embedded_sheet is not None:
+                embedded_sheet.load_from_dict({})
+            _last_run["summary"] = ""
+            csv_path.set("")
+            _RESULTS_PANEL.clear()
+        finally:
+            root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+        _update_status()
+
+    def _proj_close(i):
+        if not (0 <= i < len(projects)):
+            return
+        was_active = (i == _proj_active["i"])
+        projects.pop(i)
+        if not projects:
+            _proj_active["i"] = -1
+            _proj_clear_app()
+            _render_proj_bar()
+            return
+        if was_active:
+            _proj_active["i"] = -1
+            _proj_switch(min(i, len(projects) - 1))
+            return
+        if i < _proj_active["i"]:
+            _proj_active["i"] -= 1
+        _render_proj_bar()
+
+    def _before_import():
+        if 0 <= _proj_active["i"] < len(projects):
+            _auto_busy["v"] = True
+            try:
+                _proj_snapshot(projects[_proj_active["i"]])
+            finally:
+                root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+
+    def _import_failed():
+        if 0 <= _proj_active["i"] < len(projects):
+            _auto_busy["v"] = True
+            try:
+                _proj_restore(projects[_proj_active["i"]])
+            finally:
+                root.after_idle(lambda: _auto_busy.__setitem__("v", False))
+
+    def _after_import(path, sheet):
+        # A new file starts from the current settings, so similar files look alike.
+        pr = {"path": path, "name": _proj_name(path, sheet)}
+        projects.append(pr)
+        _proj_active["i"] = len(projects) - 1
+        _proj_snapshot(pr)
+        _render_proj_bar()
+
+    _proj_hooks["before_import"] = _before_import
+    _proj_hooks["import_failed"] = _import_failed
+    _proj_hooks["after_import"] = _after_import
+
+    def _proj_cycle(step):
+        if len(projects) > 1:
+            _proj_switch((_proj_active["i"] + step) % len(projects))
+        return "break"
+    root.bind("<Control-Tab>", lambda _e: _proj_cycle(1))
+    root.bind("<Control-Shift-Tab>", lambda _e: _proj_cycle(-1))
+    root.bind("<Control-ISO_Left_Tab>", lambda _e: _proj_cycle(-1))
+    root.bind("<Control-w>", lambda _e: _proj_close(_proj_active["i"]) if projects else None)
+    root.bind("<Control-t>", lambda _e: _fig_new())
+    root.bind("<Command-t>", lambda _e: _fig_new())
+
+    def _place_sashes():
+        root.update_idletasks()
+        w = _paned.winfo_width()
+        if w > 900:
+            _paned.sashpos(0, 420)
+    root.after(60, _place_sashes)
+
     root.mainloop() 
 # Main 
 def main(): 
+    # Give Windows its own taskbar identity, otherwise the taskbar shows python's icon
+    if platform.system() == "Windows":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LQuant.App")
+        except Exception:
+            pass
     open_config_gui() 
 if __name__ == "__main__": 
     main() 
