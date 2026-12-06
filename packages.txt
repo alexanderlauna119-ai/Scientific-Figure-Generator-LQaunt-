@@ -1,0 +1,1 @@
+py -m pip install --upgrade pip numpy pandas matplotlib scipy statsmodels scikit-posthocs pillow openpyxl xlrd
